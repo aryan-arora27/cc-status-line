@@ -56,7 +56,10 @@ words `/clear` as a choice. It never runs a command itself.
   row were tried and rejected, because their lengths couldn't be compared.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
-- **A bar is empty only at 0% and full only at 100%.** In between it shows the nearest number of cells.
+- **A bar is empty only at 0% and full only at 100%.** In between it shows the nearest step.
+- **Solid bars on a grey track.** The last block fills in eighths, so a bar has 80 steps in 10 characters. The first
+  design, a thin line with 10 steps, was harder to read. It remains when meters are stacked one per row, where solid
+  bars would touch.
 - **Python, not Bash with `jq`:** easier to test, and checking field types is simpler.
 - **`git` runs without optional locks or fsmonitor.** A refresh can't block a git command you are running, and a
   repository's `core.fsmonitor` setting can't make the status line start a program.

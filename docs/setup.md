@@ -1,6 +1,7 @@
 # Setup
 
-Needs Python 3.8 or later (only tested on 3.12). `git` is optional; without it, no branch or changes are shown. There are no secrets.
+Needs Python 3.8 or later (only tested on 3.12). `git` is optional; without it, no branch or changes are shown.
+There are no secrets.
 
 ## Install
 
@@ -26,7 +27,7 @@ Edit the constants at the top of `statusline.py`:
 - `CRIT_AT` (default `90`): percent used at which a bar turns red. For context, also when `/compact` is urged.
 - `COST_STEPS` (default `(5, 10, 20)`): dollars at which the cost turns yellow, orange and red.
 - `COLD_TOKENS` (default `50000`): with a cold cache, suggest a new session from this many tokens to re-cache.
-- `MODEL`, `COLOURS`, `EFFORT_COLOURS`, `OTHER_EFFORT`, `LINES` and `GREEN` to `RED`: every colour, as a number from the
+- `MODEL`, `COLOURS`, `EFFORT_COLOURS`, `OTHER_EFFORT`, `LINES`, `TRACK` and `GREEN` to `RED`: every colour, as a number from the
   [256-colour chart](https://en.wikipedia.org/wiki/ANSI_escape_code#8-bit).
 - `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
 - `MAX_NAME` (default `30`): longest directory, branch or session name shown before it is shortened with `…`.

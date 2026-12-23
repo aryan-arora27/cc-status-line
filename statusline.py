@@ -22,6 +22,7 @@ MARGIN = 4  # columns Claude Code needs for its own spacing
 GAP = " │ "  # between grid columns
 DIVIDER = "  │  "  # between items that share a row
 UNKNOWN = "–"
+EIGHTHS = ("", "▏", "▎", "▍", "▌", "▋", "▊", "▉")  # partly filled blocks
 
 # Fixed widths for the grid, so its columns stay put while the numbers change.
 LABEL = 7  # "Context"
@@ -60,7 +61,8 @@ EFFORT_COLOURS = {
     "max": BOLD + shade(199),  # hot pink
 }
 OTHER_EFFORT = shade(252)  # a level this script doesn't know yet
-LINES = shade(246)  # dividers and empty bar cells
+LINES = shade(246)  # dividers and the empty part of thin bars
+TRACK = "\033[48;5;239m"  # grey background of solid bars
 
 
 # --- reading fields: anything missing or malformed becomes None ---
@@ -182,12 +184,30 @@ def cost_colour(cost):
     return (GREEN, YELLOW, ORANGE, RED)[steps_passed]
 
 
-def bar(used):
-    """Nearest cell, but empty only at 0% and full only at 100%."""
-    if not used:
-        return [("─" * BAR, LINES)]
-    filled = BAR if used == 100 else min(BAR - 1, max(1, round(used * BAR / 100)))
-    return [("━" * filled, colour_for(used)), ("─" * (BAR - filled), LINES)]
+def steps(used, count):
+    """How many of count steps to fill: none only at 0%, all only at 100%."""
+    if not used or used == 100:
+        return count if used else 0
+    return min(count - 1, max(1, round(used * count / 100)))
+
+
+def solid_bar(used):
+    """Smooth blocks on a grey track; the last block fills in eighths."""
+    whole, eighths = divmod(steps(used, BAR * 8), 8)
+    filled = "█" * whole + EIGHTHS[eighths]
+    row = [(filled, TRACK + colour_for(used))] if filled else []
+    if len(filled) < BAR:
+        row.append((" " * (BAR - len(filled)), TRACK))
+    return row
+
+
+def thin_bar(used):
+    """A line, for meters stacked on adjacent rows, where solid bars would touch."""
+    filled = steps(used, BAR)
+    row = [("━" * filled, colour_for(used))] if filled else []
+    if filled < BAR:
+        row.append(("─" * (BAR - filled), LINES))
+    return row
 
 
 def limit(data, name, now):
@@ -273,7 +293,7 @@ def pad(row, cells):
     return row + [(" " * (cells - width(row)), "")]
 
 
-def card(label, used, aligned=True):
+def card(label, used, aligned=True, bar=solid_bar):
     """Label, bar and percent used; always CARD wide if aligned."""
     shown = UNKNOWN if used is None else f"{used}%"
     style = LINES if used is None else BOLD + colour_for(used)
@@ -321,17 +341,17 @@ def render(data, columns, now, git=None, home=None):
         ("Week", *limit(data, "seven_day", now)),
     ]
 
-    def full(aligned):
-        return [card(label, used, aligned) + [("  ", "")] + remaining(label, used, seconds, aligned)
+    def full(aligned, bar):
+        return [card(label, used, aligned, bar) + [("  ", "")] + remaining(label, used, seconds, aligned)
                 for label, used, seconds in meters]
 
     if room >= ONE_ROW:  # all on one row, evenly spaced
-        body = flow(full(aligned=False), room)
+        body = flow(full(aligned=False, bar=solid_bar), room)
     elif room >= CARD * 3 + len(GAP) * 2:  # a grid, with "left" under each bar
         body = [columns_of([card(label, used) for label, used, _ in meters], CARD),
                 columns_of([remaining(*m) for m in meters], CARD)]
     else:  # one meter per row
-        body = full(aligned=True)
+        body = full(aligned=True, bar=thin_bar)
     return [paint(row) for row in flow(details(data, now, git, home), room) + body
             + flow(advice(data, now), room)]
 

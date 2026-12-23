@@ -48,9 +48,9 @@ class Layout(unittest.TestCase):
 
     def test_wide(self):
         self.assertEqual(plain(session(), 134)[1:], [
-            "Context ━━━━────── 42%  58% left  │  "
-            "5-hour ━━──────── 24%  76% left  ↻ 2h 10m  │  "
-            "Week ━━━━────── 41%  59% left  ↻ 3d 4h",
+            "Context ████▎      42%  58% left  │  "
+            "5-hour ██▍        24%  76% left  ↻ 2h 10m  │  "
+            "Week ████▏      41%  59% left  ↻ 3d 4h",
         ])
 
     def test_one_row_has_even_spacing(self):
@@ -58,12 +58,12 @@ class Layout(unittest.TestCase):
         data = session(context_window={"used_percentage": 20},
                        rate_limits={"five_hour": window, "seven_day": window})
         row = plain(data, 150)[1]
-        self.assertNotIn("   ", row)
+        self.assertNotIn("   ", re.sub("[█▏▎▍▌▋▊▉]+ *", "#", row))
         self.assertEqual(row.count("  │  "), 2)
 
     def test_80_columns(self):
         self.assertEqual(plain(session(), 80)[1:], [
-            "Context ━━━━──────  42% │ 5-hour  ━━────────  24% │ Week    ━━━━──────  41%",
+            "Context ████▎       42% │ 5-hour  ██▍         24% │ Week    ████▏       41%",
             "58% left                │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h",
         ])
 
@@ -106,9 +106,14 @@ class Layout(unittest.TestCase):
                 self.assertEqual(shown.count("↻ 23h 59m"), 2)
 
     def test_every_bar_is_the_same_size(self):
-        for columns in (50, 80, 200):
-            bars = re.findall("[━─]+", "\n".join(plain(session(), columns)))
-            self.assertEqual([len(b) for b in bars], [s.BAR] * 3)
+        for bar in (s.solid_bar, s.thin_bar):
+            for used in (None, *range(101)):
+                self.assertEqual(s.width(bar(used)), s.BAR, (bar, used))
+
+    def test_solid_bars_unless_stacked(self):
+        for columns, solid in ((60, False), (80, True), (200, True)):
+            shown = "".join(plain(session(), columns))
+            self.assertEqual(("█" in shown, "━" in shown), (solid, not solid), columns)
 
 
 def meters(data):
@@ -189,7 +194,7 @@ class Values(unittest.TestCase):
             data = session(cwd="/srv/app", context_window={"used_percentage": used})
             for columns in (60, 80, 300):
                 for row in s.render(data, columns, NOW, git=("main", 3)):
-                    bare = re.sub(r"\033\[[\d;]+m[^\033]*\033\[0m", "", row.replace(s.BOLD + "\033", "\033")
+                    bare = re.sub(r"(\033\[[\d;]+m)+[^\033]*\033\[0m", "", row.replace(s.BOLD + "\033", "\033")
                                   )
                     self.assertEqual(bare.strip(), "", row)
 
@@ -240,11 +245,16 @@ class Values(unittest.TestCase):
 
     def test_colour_thresholds(self):
         for used, colour in ((69, s.GREEN), (70, s.YELLOW), (89, s.YELLOW), (90, s.RED)):
-            self.assertEqual(s.bar(used)[0][1], colour, used)
+            self.assertEqual(s.thin_bar(used)[0][1], colour, used)
 
     def test_bar_ends(self):
         for used, filled in ((None, 0), (0, 0), (1, 1), (21, 2), (29, 3), (50, 5), (99, 9), (100, 10)):
-            self.assertEqual(sum(p.count("━") for p, _ in s.bar(used)), filled, used)
+            self.assertEqual(sum(p.count("━") for p, _ in s.thin_bar(used)), filled, used)
+
+    def test_solid_bar_fills_in_eighths(self):
+        for used, filled in ((None, ""), (0, ""), (1, "▏"), (21, "██▏"), (24, "██▍"), (29, "██▉"),
+                             (50, "█" * 5), (99, "█" * 9 + "▉"), (100, "█" * 10)):
+            self.assertEqual(s.paint([(p, "") for p, _ in s.solid_bar(used)]).rstrip(), filled, used)
 
     def test_duration(self):
         for seconds, shown in ((0, "<1m"), (60, "1m"), (3600, "1h 0m"), (90_000, "1d 1h")):
