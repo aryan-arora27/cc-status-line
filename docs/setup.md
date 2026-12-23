@@ -1,6 +1,6 @@
 # Setup
 
-Needs Python 3.8 or later (only tested on 3.12). `git` is optional; without it, no branch is shown. There are no secrets.
+Needs Python 3.8 or later (only tested on 3.12). `git` is optional; without it, no branch or changes are shown. There are no secrets.
 
 ## Install
 
@@ -29,7 +29,7 @@ Edit the constants at the top of `statusline.py`:
 - `MODEL`, `COLOURS`, `EFFORT_COLOURS`, `OTHER_EFFORT`, `LINES` and `GREEN` to `RED`: every colour, as a number from the
   [256-colour chart](https://en.wikipedia.org/wiki/ANSI_escape_code#8-bit).
 - `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
-- `MAX_NAME` (default `36`): longest directory, branch or session name shown before it is shortened with `…`.
+- `MAX_NAME` (default `30`): longest directory, branch or session name shown before it is shortened with `…`.
 - `MARGIN` (default `4`): columns left free for Claude Code's own spacing.
 
 The script also reads `COLUMNS`, which Claude Code sets to the terminal width. Without it, 80 is assumed.

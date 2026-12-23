@@ -17,7 +17,7 @@ CRIT_AT = 90  # percent used: bar turns red, and /compact is urged for context
 COST_STEPS = (5, 10, 20)  # dollars: cost turns yellow, orange, red
 COLD_TOKENS = 50_000  # cold cache: suggest a new session from this many tokens to re-cache
 BAR = 10  # cells in every bar
-MAX_NAME = 36  # longest directory, branch or session name shown, in columns
+MAX_NAME = 30  # longest directory, branch or session name shown, in columns
 MARGIN = 4  # columns Claude Code needs for its own spacing
 GAP = " │ "  # between grid columns
 DIVIDER = "  │  "  # between items that share a row
@@ -43,7 +43,7 @@ GREEN, YELLOW, ORANGE, RED = shade(114), shade(220), shade(215), shade(210)
 COLOURS = {
     "directory": shade(229),  # pale yellow
     "branch": shade(156),  # light green
-    "session": shade(153),  # light blue
+    "changed": shade(218),  # pink
     "cache": shade(159),  # pale aqua
     "name": shade(225),  # pale pink
     "Context": shade(117),  # sky blue
@@ -131,39 +131,46 @@ def shorten(name):
     return name + "…"
 
 
-def short_path(path, home):
-    """Write the home folder as ~ and keep the end of a long path."""
-    if home and (path == home or path.startswith(home.rstrip("/") + "/")):
-        path = "~" + path[len(home.rstrip("/")):]
-    if text_width(path) <= MAX_NAME:
-        return path
-    while text_width(path) > MAX_NAME - 1:
-        path = path[1:]
-    slash = path.find("/")
-    return "…" + (path[slash:] if 0 <= slash < len(path) - 1 else path)
+def folder_name(path, home):
+    """The last part of the path, or ~ for the home folder."""
+    path = path.rstrip("/") or "/"
+    if home and path == home.rstrip("/"):
+        return "~"
+    return path.rsplit("/", 1)[-1] or path
 
 
 def directory(data):
     return get(data, "workspace", "current_dir") or get(data, "cwd")
 
 
-def git_branch(folder):
-    """(name, "branch"), (short id, "commit") if no branch is checked out, or None."""
+def run_git(folder, *args):
+    """Output of a git command, or None if it fails or takes over a second."""
+    # No optional locks: a refresh must never block a git command the user is running.
+    # No fsmonitor: it can name a program to run in the repository's own settings.
+    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder, *args]
+    try:
+        done = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=1)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"statusline: git failed: {error}", file=sys.stderr)
+        return None
+    return None if done.returncode else done.stdout.decode(errors="replace")
+
+
+def git_state(folder):
+    """(branch, or short commit if none is checked out; changed files or None), or None."""
     if not isinstance(folder, str) or not folder:
         return None
-    for kind, *command in (("branch", "branch", "--show-current"),
-                           ("commit", "rev-parse", "--short", "HEAD")):
-        try:
-            done = subprocess.run(["git", "-C", folder, *command], capture_output=True,
-                                  stdin=subprocess.DEVNULL, timeout=1)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"statusline: git failed: {error}", file=sys.stderr)
+    branch = run_git(folder, "branch", "--show-current")
+    if branch is None:
+        return None
+    ref = text(branch)
+    if not ref:
+        commit = text(run_git(folder, "rev-parse", "--short", "HEAD"))
+        if not commit:
             return None
-        if done.returncode:
-            return None
-        if name := text(done.stdout.decode(errors="replace")):
-            return name, kind
-    return None
+        ref = f"commit {commit}"
+    status = run_git(folder, "status", "--porcelain")
+    return ref, None if status is None else len(status.splitlines())
 
 
 def colour_for(used):
@@ -236,11 +243,10 @@ def advice(data, now):
     return []
 
 
-def details(data, now, branch, home):
+def details(data, now, git, home):
     """Session facts, one row fragment each."""
     effort = text(get(data, "effort", "level"))
     cost = number(get(data, "cost", "total_cost_usd"))
-    elapsed = number(get(data, "cost", "total_duration_ms"))
     name = text(get(data, "session_name"))
 
     model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + MODEL)]
@@ -248,14 +254,14 @@ def details(data, now, branch, home):
         model += [(" · ", LINES), (f"{effort} effort", EFFORT_COLOURS.get(effort, OTHER_EFFORT))]
     items = [model]
     if folder := text(directory(data)):
-        items.append([(short_path(folder, home), COLOURS["directory"])])
-    if branch:
-        ref, kind = branch
-        items.append([(shorten(ref), COLOURS["branch"]), (f" {kind}", COLOURS["branch"])])
+        items.append([(shorten(folder_name(folder, home)), COLOURS["directory"])])
+    if git:
+        ref, changed = git
+        items.append([(shorten(ref), COLOURS["branch"])])
+        if changed:
+            items[-1] += [(" · ", LINES), (f"{changed} changed", COLOURS["changed"])]
     if cost is not None:
-        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost)), (" cost", cost_colour(cost))])
-    if elapsed is not None:
-        items.append([(duration(elapsed / 1000), COLOURS["session"]), (" session", COLOURS["session"])])
+        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost))])
     if cache := cache_state(data, now):
         items.append(cache)
     if name:
@@ -307,7 +313,7 @@ def flow(items, room):
     return rows
 
 
-def render(data, columns, now, branch=None, home=None):
+def render(data, columns, now, git=None, home=None):
     room = columns - MARGIN
     meters = [
         ("Context", percent(get(data, "context_window", "used_percentage")), None),
@@ -326,7 +332,7 @@ def render(data, columns, now, branch=None, home=None):
                 columns_of([remaining(*m) for m in meters], CARD)]
     else:  # one meter per row
         body = full(aligned=True)
-    return [paint(row) for row in flow(details(data, now, branch, home), room) + body
+    return [paint(row) for row in flow(details(data, now, git, home), room) + body
             + flow(advice(data, now), room)]
 
 
@@ -337,7 +343,7 @@ def demo(now):
         "session_name": "Fix login bug",
         "prompt_cache": {"warm": True, "caching_observed": True, "expires_at": now + 3_150},
         "workspace": {"current_dir": "/home/you/projects/my-app"},
-        "cost": {"total_cost_usd": 1.84, "total_duration_ms": 2_520_000},
+        "cost": {"total_cost_usd": 1.84},
         "context_window": {"used_percentage": 78},
         "rate_limits": {
             "five_hour": {"used_percentage": 74, "resets_at": now + 7_830},
@@ -358,7 +364,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     now = time.time()
     if sys.argv[1:] == ["--demo"]:
-        print("\n".join(render(demo(now), terminal_columns(), now, ("main", "branch"), "/home/you")))
+        print("\n".join(render(demo(now), terminal_columns(), now, ("main", 3), "/home/you")))
         return
     try:
         data = json.loads(sys.stdin.buffer.read())
@@ -366,7 +372,7 @@ def main():
         print(f"statusline: unreadable input: {error}", file=sys.stderr)
         print("status line: could not read Claude Code's data")
         return
-    print("\n".join(render(data, terminal_columns(), now, git_branch(directory(data)),
+    print("\n".join(render(data, terminal_columns(), now, git_state(directory(data)),
                            os.path.expanduser("~"))))
 
 

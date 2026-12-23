@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     A[Claude Code] -->|session JSON on stdin| B[statusline.py]
-    B <-->|current branch| D[git]
+    B <-->|branch and changes| D[git]
     B -->|2 or more coloured rows| C[Below the prompt]
 ```
 
@@ -17,11 +17,12 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
   model's full context window.
 - **5-hour** and **Week** are `rate_limits.five_hour` and `rate_limits.seven_day`. Claude Code sends them only for
   Claude subscriptions, after the first reply.
-- **Directory** is `workspace.current_dir`, so it follows Claude if it moves to another folder.
+- **Directory** is the last part of `workspace.current_dir`, or `~` for your home folder, so it follows Claude if it moves to another folder.
 - **Branch** comes from running `git` in that directory, because Claude Code sends no current branch. With no branch
-  checked out it shows the short commit id, labelled "commit", instead. Outside a git repository it is left out.
+  checked out it shows `commit` and the short id instead. Outside a git repository it is left out.
+- **Changed** counts files with uncommitted changes in the whole repository, including new files git doesn't ignore. A new
+  folder counts as one. It is hidden at zero.
 - **Cost** is an estimate at list price, not a bill, so it has a `≈`. It resets on `/clear`.
-- **Time** is how long the session has been open, including earlier parts of a resumed session.
 - **Cache** says whether the prompt cache is still warm, and for how long. Once it is `cold`, the next message has to
   cache the context again, which uses more of the limits. It is hidden if caching is off or not reported.
 - **Session name** (in quotes) is the one set with `--name` or `/rename`, otherwise the title Claude Code generates. It is
@@ -57,15 +58,19 @@ words `/clear` as a choice. It never runs a command itself.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
 - **A bar is empty only at 0% and full only at 100%.** In between it shows the nearest number of cells.
 - **Python, not Bash with `jq`:** easier to test, and checking field types is simpler.
+- **`git` runs without optional locks or fsmonitor.** A refresh can't block a git command you are running, and a
+  repository's `core.fsmonitor` setting can't make the status line start a program.
+- **No session time, version or full path.** They were shown at first, then removed to keep the top row short.
 
 ## When something fails
 
 - A missing or malformed field blanks only its own item.
-- If `git` is missing, fails or takes over a second, only the branch is left out.
+- If `git` is missing, fails or takes over a second, only the branch or the count is left out.
 - Unreadable input prints a short message in place of the rows, with the reason on stderr.
 
 ## Known limits
 
 - Numbers are as of the last reply, so usage from another session appears only after this one's next reply.
 - Below 49 columns, rows can be wider than the terminal.
-- A branch switched while you are idle shows at the next refresh, up to 30 seconds later.
+- Two folders with the same name look alike, because only the last part of the path is shown.
+- A branch switched or file changed while you are idle shows at the next refresh, up to 30 seconds later.

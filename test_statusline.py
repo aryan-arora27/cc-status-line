@@ -19,7 +19,7 @@ def session(**changes):
         "effort": {"level": "high"},
         "session_name": "Fix login bug",
         "prompt_cache": {"warm": True, "caching_observed": True, "expires_at": NOW + 3120},
-        "cost": {"total_cost_usd": 1.84, "total_duration_ms": 42 * 60_000},
+        "cost": {"total_cost_usd": 1.84},
         "context_window": {"used_percentage": 42},
         "rate_limits": {
             "five_hour": {"used_percentage": 23.5, "resets_at": NOW + 7800},
@@ -37,12 +37,12 @@ def plain(data, columns=80, **place):
 class Layout(unittest.TestCase):
     def test_facts_order(self):
         self.assertEqual(plain(session(), 300)[0],
-                         "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  cache warm 52m"
+                         "Opus 5.6 · high effort  │  ≈$1.84  │  cache warm 52m"
                          "  │  “Fix login bug”")
 
     def test_facts_wrap_when_the_row_is_full(self):
-        self.assertEqual(plain(session(), 80)[:2], [
-            "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  cache warm 52m",
+        self.assertEqual(plain(session(), 70)[:2], [
+            "Opus 5.6 · high effort  │  ≈$1.84  │  cache warm 52m",
             "“Fix login bug”",
         ])
 
@@ -62,13 +62,13 @@ class Layout(unittest.TestCase):
         self.assertEqual(row.count("  │  "), 2)
 
     def test_80_columns(self):
-        self.assertEqual(plain(session(), 80)[2:], [
+        self.assertEqual(plain(session(), 80)[1:], [
             "Context ━━━━──────  42% │ 5-hour  ━━────────  24% │ Week    ━━━━──────  41%",
             "58% left                │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h",
         ])
 
     def test_narrow(self):
-        self.assertEqual(plain(session(), 78)[2:], [
+        self.assertEqual(plain(session(), 78)[1:], [
             "Context ━━━━──────  42%  58% left",
             "5-hour  ━━────────  24%  76% left   ↻ 2h 10m",
             "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
@@ -79,7 +79,8 @@ class Layout(unittest.TestCase):
             window = {"used_percentage": used, "resets_at": NOW + seconds}
             data = session(context_window={"used_percentage": used},
                            rate_limits={"five_hour": window, "seven_day": window})
-            rows = plain(data, columns)[2:]
+            rows = plain(data, columns)
+            rows = rows[next(i for i, row in enumerate(rows) if "Context" in row):]
             rows = [row for row in rows if not re.search("→|nearly full", row)]
             return len(rows), [rows[0].find(x) for x in ("Context", "5-hour", "Week")]
 
@@ -98,7 +99,7 @@ class Layout(unittest.TestCase):
                 for row in rows:
                     self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
                 shown = "\n".join(rows)
-                for item in ("Opus 5.6 · high effort", "≈$1.84", "42m", "cache warm 52m", "“Fix login bug”",
+                for item in ("Opus 5.6 · high effort", "≈$1.84", "cache warm 52m", "“Fix login bug”",
                              "Context", "5-hour", "Week"):
                     self.assertIn(item, shown, columns)
                 self.assertEqual(shown.count(f"{100 - used}% left"), 3)
@@ -187,7 +188,7 @@ class Values(unittest.TestCase):
         for used in (42, 75, 95):
             data = session(cwd="/srv/app", context_window={"used_percentage": used})
             for columns in (60, 80, 300):
-                for row in s.render(data, columns, NOW, branch=("main", "branch")):
+                for row in s.render(data, columns, NOW, git=("main", 3)):
                     bare = re.sub(r"\033\[[\d;]+m[^\033]*\033\[0m", "", row.replace(s.BOLD + "\033", "\033")
                                   )
                     self.assertEqual(bare.strip(), "", row)
@@ -255,46 +256,63 @@ class Place(unittest.TestCase):
         subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com",
                         "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
-    def test_directory_and_branch_are_shown(self):
+    def test_directory_branch_and_changes_are_shown(self):
         data = session(workspace={"current_dir": "/home/me/app"})
-        self.assertEqual(plain(data, 300, branch=("main", "branch"), home="/home/me")[0],
-                         "Opus 5.6 · high effort  │  ~/app  │  main branch  │  ≈$1.84 cost"
-                         "  │  42m session  │  cache warm 52m"
-                         "  │  “Fix login bug”")
+        self.assertTrue(plain(data, 300, git=("main", 3), home="/home/me")[0].startswith(
+            "Opus 5.6 · high effort  │  app  │  main · 3 changed  │  ≈$1.84  │  cache"))
 
-    def test_no_branch_outside_git(self):
-        self.assertNotIn("branch", "".join(plain(session(cwd="/srv"))))
+    def test_no_count_when_clean_or_unknown(self):
+        for changed in (0, None):
+            row = plain(session(), 300, git=("main", changed))[0]
+            self.assertIn("│  main  │", row)
+            self.assertNotIn("changed", row)
+
+    def test_nothing_outside_git(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.assertIsNone(s.git_branch(folder))
+            self.assertIsNone(s.git_state(folder))
         for bad in (None, "", 3, "/no/such/folder"):
-            self.assertIsNone(s.git_branch(bad))
+            self.assertIsNone(s.git_state(bad))
 
-    def test_branch_states(self):
+    def test_git_states(self):
         with tempfile.TemporaryDirectory() as folder:
             self.git(folder, "init", "-b", "new")
-            self.assertEqual(s.git_branch(folder), ("new", "branch"))  # before any commit
-            self.git(folder, "commit", "--allow-empty", "-m", "x")
+            self.assertEqual(s.git_state(folder), ("new", 0))  # before any commit
+            (Path(folder) / "a").write_text("1")
+            self.assertEqual(s.git_state(folder), ("new", 1))  # untracked
+            self.git(folder, "add", "a")
+            self.git(folder, "commit", "-m", "x")
+            self.assertEqual(s.git_state(folder), ("new", 0))
+            (Path(folder) / "a").write_text("22")  # modified
+            (Path(folder) / "b").write_text("1")
             self.git(folder, "checkout", "-b", "feat/größe")
-            self.assertEqual(s.git_branch(folder), ("feat/größe", "branch"))
+            sub = Path(folder) / "sub"
+            sub.mkdir()
+            self.assertEqual(s.git_state(str(sub)), ("feat/größe", 2))  # counts the whole repository
             self.git(folder, "checkout", "--detach")
-            name, kind = s.git_branch(folder)
-            self.assertRegex(name, "^[0-9a-f]{7,}$")
-            self.assertEqual(kind, "commit")
+            ref, changed = s.git_state(folder)
+            self.assertRegex(ref, "^commit [0-9a-f]{7,}$")
+            self.assertEqual(changed, 2)
 
-    def test_home_is_only_shortened_as_a_whole_folder(self):
-        for path, shown in (("/home/me", "~"), ("/home/me/a", "~/a"), ("/home/meg/a", "/home/meg/a")):
-            self.assertEqual(s.short_path(path, "/home/me"), shown)
+    def test_slow_status_keeps_the_branch(self):
+        real = s.run_git
+        s.run_git = lambda folder, *args: None if args[0] == "status" else "main\n"
+        try:
+            self.assertEqual(s.git_state("/x"), ("main", None))
+        finally:
+            s.run_git = real
 
-    def test_long_names_fit_and_keep_the_useful_end(self):
-        path = s.short_path("/srv/" + "deep/" * 20 + "app", None)
-        self.assertTrue(path.startswith("…/deep/") and path.endswith("/app"), path)
+    def test_folder_name(self):
+        for path, shown in (("/home/me", "~"), ("/home/me/", "~"), ("/home/me/a", "a"),
+                            ("/srv/me/b/", "b"), ("/", "/")):
+            self.assertEqual(s.folder_name(path, "/home/me"), shown)
+
+    def test_long_names_fit_and_keep_their_start(self):
         self.assertTrue(s.shorten("feat/" + "x" * 80).startswith("feat/xx"))
         for name in ("x" * 90, "/" + "x" * 90, "項目/" * 30, "項" * 60):
-            self.assertLessEqual(s.text_width(s.short_path(name, None)), s.MAX_NAME)
             self.assertLessEqual(s.text_width(s.shorten(name)), s.MAX_NAME)
             data = session(cwd=name, session_name=name)
             for columns in range(49, 200):
-                for row in plain(data, columns, branch=(name, "branch")):
+                for row in plain(data, columns, git=(name, 9999)):
                     self.assertLessEqual(s.text_width(row), columns - s.MARGIN)
 
 
