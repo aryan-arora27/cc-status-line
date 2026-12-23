@@ -30,7 +30,7 @@ LEFT = 9  # "100% left"
 # The widest the one-row layout gets: "Context", "5-hour" and "Week" at 100%, "↻ 23h 59m" twice.
 ONE_ROW = (7 + 6 + 4) + 3 * (1 + BAR + 5 + 2 + LEFT) + 2 * (2 + 9) + 2 * len(DIVIDER)
 
-RESET, DIM, BOLD = "\033[0m", "\033[2m", "\033[1m"
+RESET, BOLD = "\033[0m", "\033[1m"
 
 
 def shade(code):
@@ -38,29 +38,29 @@ def shade(code):
 
 
 # How much is used or spent, and warnings.
-GREEN, YELLOW, ORANGE, RED = shade(143), shade(214), shade(208), shade(203)  # olive to soft red
-# One warm colour per field; its label is the faint form of the same colour.
+GREEN, YELLOW, ORANGE, RED = shade(114), shade(220), shade(215), shade(210)
+# One colour per field, bright enough to read on Ubuntu's default purple background.
 COLOURS = {
-    "model": shade(173),  # terracotta
-    "directory": shade(222),  # soft gold
-    "branch": shade(175),  # dusty pink
-    "session": shade(181),  # rose beige
-    "cache": shade(216),  # peach
-    "name": shade(182),  # pale mauve
-    "Context": shade(174),  # dusty rose
-    "5-hour": shade(180),  # tan
-    "Week": shade(176),  # orchid
-    "advice": shade(223),  # cream
+    "directory": shade(229),  # pale yellow
+    "branch": shade(156),  # light green
+    "session": shade(153),  # light blue
+    "cache": shade(159),  # pale aqua
+    "name": shade(225),  # pale pink
+    "Context": shade(117),  # sky blue
+    "5-hour": shade(223),  # peach
+    "Week": shade(183),  # lavender
+    "advice": shade(255),  # white
 }
+MODEL = "\033[36m"  # cyan
 EFFORT_COLOURS = {
-    "low": shade(187),  # sand
-    "medium": shade(179),  # gold
-    "high": shade(209),  # coral
-    "xhigh": shade(168),  # deep rose
-    "max": BOLD + shade(198),  # hot pink
+    "low": shade(71),  # green
+    "medium": shade(33),  # blue
+    "high": shade(135),  # purple
+    "xhigh": shade(170),  # orchid
+    "max": BOLD + shade(199),  # hot pink
 }
-OTHER_EFFORT = shade(137)  # a level this script doesn't know yet
-LINES = DIM + shade(138)  # dividers and empty bar cells
+OTHER_EFFORT = shade(252)  # a level this script doesn't know yet
+LINES = shade(246)  # dividers and empty bar cells
 
 
 # --- reading fields: anything missing or malformed becomes None ---
@@ -211,9 +211,9 @@ def cache_state(data, now):
         return None
     colour = COLOURS["cache"]
     if not warm:
-        return [("cache ", DIM + colour), ("cold", YELLOW)]
+        return [("cache ", colour), ("cold", YELLOW)]
     expires_at = number(get(data, "prompt_cache", "expires_at"))
-    row = [("cache ", DIM + colour), ("warm", colour)]
+    row = [("cache ", colour), ("warm", colour)]
     if expires_at is not None:
         row.append((f" {duration(expires_at - now)}", colour))
     return row
@@ -243,7 +243,7 @@ def details(data, now, branch, home):
     elapsed = number(get(data, "cost", "total_duration_ms"))
     name = text(get(data, "session_name"))
 
-    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + COLOURS["model"])]
+    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + MODEL)]
     if effort:
         model += [(" · ", LINES), (f"{effort} effort", EFFORT_COLOURS.get(effort, OTHER_EFFORT))]
     items = [model]
@@ -251,11 +251,11 @@ def details(data, now, branch, home):
         items.append([(short_path(folder, home), COLOURS["directory"])])
     if branch:
         ref, kind = branch
-        items.append([(shorten(ref), COLOURS["branch"]), (f" {kind}", DIM + COLOURS["branch"])])
+        items.append([(shorten(ref), COLOURS["branch"]), (f" {kind}", COLOURS["branch"])])
     if cost is not None:
-        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost)), (" cost", DIM + cost_colour(cost))])
+        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost)), (" cost", cost_colour(cost))])
     if elapsed is not None:
-        items.append([(duration(elapsed / 1000), COLOURS["session"]), (" session", DIM + COLOURS["session"])])
+        items.append([(duration(elapsed / 1000), COLOURS["session"]), (" session", COLOURS["session"])])
     if cache := cache_state(data, now):
         items.append(cache)
     if name:
@@ -280,11 +280,11 @@ def card(label, used, aligned=True):
 def remaining(label, used, left_seconds, aligned=False):
     colour = COLOURS[label]
     if used is None:
-        return [("no data yet", DIM + colour)]
+        return [("no data yet", colour)]
     row = [(f"{100 - used}% left", colour)]
     if left_seconds is not None:
         row = pad(row, LEFT) if aligned else row
-        row = row + [(f"  ↻ {duration(left_seconds)}", DIM + colour)]
+        row = row + [(f"  ↻ {duration(left_seconds)}", colour)]
     return row
 
 

@@ -22,11 +22,11 @@ The entry applies to every project.
 
 Edit the constants at the top of `statusline.py`:
 
-- `WARN_AT` (default `70`): percent used at which a bar turns amber. For context, also when `/compact` is suggested.
+- `WARN_AT` (default `70`): percent used at which a bar turns yellow. For context, also when `/compact` is suggested.
 - `CRIT_AT` (default `90`): percent used at which a bar turns red. For context, also when `/compact` is urged.
-- `COST_STEPS` (default `(5, 10, 20)`): dollars at which the cost turns amber, orange and red.
+- `COST_STEPS` (default `(5, 10, 20)`): dollars at which the cost turns yellow, orange and red.
 - `COLD_TOKENS` (default `50000`): with a cold cache, suggest a new session from this many tokens to re-cache.
-- `COLOURS`, `EFFORT_COLOURS`, `OTHER_EFFORT`, `LINES` and `GREEN` to `RED`: every colour, as a number from the
+- `MODEL`, `COLOURS`, `EFFORT_COLOURS`, `OTHER_EFFORT`, `LINES` and `GREEN` to `RED`: every colour, as a number from the
   [256-colour chart](https://en.wikipedia.org/wiki/ANSI_escape_code#8-bit).
 - `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
 - `MAX_NAME` (default `36`): longest directory, branch or session name shown before it is shortened with `…`.

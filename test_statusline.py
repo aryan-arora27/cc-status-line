@@ -156,9 +156,32 @@ class Values(unittest.TestCase):
             self.assertIn(f"{colour}{level} effort", row)
 
     def test_no_two_fields_share_a_colour(self):
-        used = [*s.COLOURS.values(), *s.EFFORT_COLOURS.values(), s.OTHER_EFFORT,
+        used = [s.MODEL, *s.COLOURS.values(), *s.EFFORT_COLOURS.values(), s.OTHER_EFFORT,
                 s.GREEN, s.YELLOW, s.ORANGE, s.RED]
         self.assertEqual(len(set(used)), len(used))
+
+    def test_colours_are_readable_on_dark_terminals(self):
+        def luminance(rgb):
+            parts = [c / 255 for c in rgb]
+            parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+        def rgb(style):
+            code = int(re.search(r"38;5;(\d+)m", style)[1])
+            if code >= 232:
+                return [8 + 10 * (code - 232)] * 3
+            code -= 16
+            return [55 + 40 * c if c else 0 for c in (code // 36, code // 6 % 6, code % 6)]
+
+        # Ubuntu's purple, GNOME's dark default, and plain dark grey.
+        for background in ((0x30, 0x0A, 0x24), (0x17, 0x14, 0x21), (0x1E, 0x1E, 0x1E)):
+            def contrast(style):
+                return (luminance(rgb(style)) + 0.05) / (luminance(background) + 0.05)
+
+            for style in (*s.COLOURS.values(), s.GREEN, s.YELLOW, s.ORANGE, s.RED):
+                self.assertGreaterEqual(contrast(style), 7, (style, background))
+            for style in (*s.EFFORT_COLOURS.values(), s.LINES):
+                self.assertGreaterEqual(contrast(style), 4, (style, background))
 
     def test_all_text_is_coloured(self):
         for used in (42, 75, 95):
@@ -166,7 +189,7 @@ class Values(unittest.TestCase):
             for columns in (60, 80, 300):
                 for row in s.render(data, columns, NOW, branch=("main", "branch")):
                     bare = re.sub(r"\033\[[\d;]+m[^\033]*\033\[0m", "", row.replace(s.BOLD + "\033", "\033")
-                                  .replace(s.DIM + "\033", "\033"))
+                                  )
                     self.assertEqual(bare.strip(), "", row)
 
     def test_advice(self):
