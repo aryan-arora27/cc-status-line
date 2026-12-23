@@ -31,7 +31,7 @@ def session(**changes):
 
 
 def plain(data, columns=80, **place):
-    return [re.sub(r"\033\[\d+m", "", r) for r in s.render(data, columns, NOW, **place)]
+    return [re.sub(r"\033\[[\d;]+m", "", r) for r in s.render(data, columns, NOW, **place)]
 
 
 class Layout(unittest.TestCase):
@@ -80,6 +80,7 @@ class Layout(unittest.TestCase):
             data = session(context_window={"used_percentage": used},
                            rate_limits={"five_hour": window, "seven_day": window})
             rows = plain(data, columns)[2:]
+            rows = [row for row in rows if not re.search("→|nearly full", row)]
             return len(rows), [rows[0].find(x) for x in ("Context", "5-hour", "Week")]
 
         for columns in (60, 80):
@@ -88,7 +89,7 @@ class Layout(unittest.TestCase):
             self.assertEqual(len(seen), 1, (columns, seen))
 
     def test_rows_fit_and_nothing_is_dropped_at_every_width(self):
-        for used in (0, 100):
+        for used in (0, 80, 100):
             window = {"used_percentage": used, "resets_at": NOW + 86_399}
             data = session(context_window={"used_percentage": used},
                            rate_limits={"five_hour": window, "seven_day": window})
@@ -111,7 +112,7 @@ class Layout(unittest.TestCase):
 
 def meters(data):
     """Each meter's text, by label, from the one-per-row layout."""
-    rows = plain(data, 60)[-3:]
+    rows = [row for row in plain(data, 60) if re.search("[━─]", row)]
     return {row.split()[0]: row[s.LABEL + 1:] for row in rows}
 
 
@@ -143,6 +144,45 @@ class Values(unittest.TestCase):
     def test_wrong_shapes_do_not_crash(self):
         for data in (None, [], "x", 3, {}, {"model": 1, "cost": [], "rate_limits": "no"}):
             self.assertTrue(plain(data)[0].startswith("Claude"))
+
+    def test_cost_colour_rises(self):
+        for cost, colour in ((0, s.GREEN), (4.99, s.GREEN), (5, s.YELLOW), (10, s.ORANGE), (20, s.RED), (999, s.RED)):
+            self.assertEqual(s.cost_colour(cost), colour, cost)
+
+    def test_each_effort_has_its_own_colour(self):
+        self.assertEqual(len(set(s.EFFORT_COLOURS.values())), 5)
+        for level, colour in (*s.EFFORT_COLOURS.items(), ("brand-new", s.TEXT)):
+            row = s.render(session(effort={"level": level}), 300, NOW)[0]
+            self.assertIn(f"{colour}{level} effort", row)
+
+    def test_all_text_is_coloured(self):
+        for used in (42, 75, 95):
+            data = session(cwd="/srv/app", context_window={"used_percentage": used})
+            for columns in (60, 80, 300):
+                for row in s.render(data, columns, NOW, branch=("main", "branch")):
+                    bare = re.sub(r"\033\[[\d;]+m[^\033]*\033\[0m", "", row.replace(s.BOLD + "\033", "\033")
+                                  .replace(s.DIM + "\033", "\033"))
+                    self.assertEqual(bare.strip(), "", row)
+
+    def test_advice(self):
+        def shown(used, warm=True, tokens=80_000, **cache):
+            cache = {"warm": warm, "recache_tokens_if_cold": tokens, **cache}
+            rows = plain(session(context_window={"used_percentage": used}, prompt_cache=cache), 300)
+            return next((row for row in rows if "→" in row), None)
+
+        compact_soon = "→ Run /compact soon  │  or /clear for a new task"
+        self.assertIsNone(shown(69))
+        self.assertEqual(shown(70), compact_soon)
+        self.assertEqual(shown(90), "→ Run /compact now  │  context is nearly full")
+        fresh = "→ New task? Start fresh with /clear  │  cache is cold, 80k tokens to redo"
+        self.assertEqual(shown(20, warm=False), fresh)
+        self.assertEqual(shown(20, expires_at=NOW), fresh)
+        self.assertEqual(shown(75, warm=False), fresh)
+        self.assertIn("/compact now", shown(95, warm=False))
+        self.assertIsNone(shown(20, warm=False, tokens=49_999))
+        self.assertIsNone(shown(20, warm=False, tokens=None))
+        self.assertIsNone(shown(20, warm=False, caching_observed=False))
+        self.assertIsNone(shown(None, warm=False))
 
     def test_cache_states(self):
         def shown(**cache):
@@ -246,7 +286,7 @@ class Script(unittest.TestCase):
     def test_demo(self):
         done = self.run_script(b"", "--demo")
         self.assertEqual((done.returncode, done.stderr), (0, b""))
-        self.assertEqual(len(done.stdout.decode().splitlines()), 4)
+        self.assertEqual(len(done.stdout.decode().splitlines()), 5)
 
     def test_unreadable_input_says_so(self):
         for stdin in (b"", b"{oops", b"\xff\xfe\xfa"):
@@ -265,7 +305,7 @@ class Docs(unittest.TestCase):
 
     def test_settings_are_documented(self):
         setup = (ROOT / "docs/setup.md").read_text()
-        for name in ("WARN_AT", "CRIT_AT", "BAR", "MAX_NAME", "MARGIN"):
+        for name in ("WARN_AT", "CRIT_AT", "BAR", "MAX_NAME", "COST_STEPS", "COLD_TOKENS", "MARGIN"):
             value = getattr(s, name)
             self.assertIn(f"`{name}` (default `{value}`)", setup)
 

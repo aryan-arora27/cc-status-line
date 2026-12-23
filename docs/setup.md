@@ -22,8 +22,11 @@ The entry applies to every project.
 
 Edit the constants at the top of `statusline.py`:
 
-- `WARN_AT` (default `70`): percent used at which a bar turns yellow.
-- `CRIT_AT` (default `90`): percent used at which a bar turns red.
+- `WARN_AT` (default `70`): percent used at which a bar turns yellow. For context, also when `/compact` is suggested.
+- `CRIT_AT` (default `90`): percent used at which a bar turns red. For context, also when `/compact` is urged.
+- `COST_STEPS` (default `(5, 10, 20)`): dollars at which the cost turns yellow, orange and red.
+- `COLD_TOKENS` (default `50000`): with a cold cache, suggest a new session from this many tokens to re-cache.
+- `TEXT` and `EFFORT_COLOURS`: the general text colour and one colour per effort level, as terminal colour codes.
 - `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
 - `MAX_NAME` (default `36`): longest directory, branch or session name shown before it is shortened with `…`.
 - `MARGIN` (default `4`): columns left free for Claude Code's own spacing.

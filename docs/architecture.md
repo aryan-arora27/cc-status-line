@@ -27,8 +27,21 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 - **Session name** (in quotes) is the one set with `--name` or `/rename`, otherwise the title Claude Code generates. It is
   left out until there is one, and comes last because its length varies most.
 
+## Advice row
+
+Shown at the bottom only when a rule matches. The first match wins:
+
+1. Context at 90% or more: run `/compact` now.
+2. Cache cold with at least 50,000 tokens to re-cache: start fresh with `/clear` if you are moving to a new task.
+3. Context at 70% or more: run `/compact` soon, or `/clear` for a new task.
+
+The thresholds are judgement calls, not official figures. The script can't tell whether your task is finished, so it
+words `/clear` as a choice. It never runs a command itself.
+
 ## Decisions
 
+- **One meaning per colour.** Green, yellow, orange and red mean how much is used or spent. Effort has its own scale:
+  green, blue, purple, orchid, hot pink. Cyan is the model, and lavender is all other text.
 - **Session facts on top, meters below.** All bars are identical. In the grid and one-per-row layouts, fixed widths
   keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
   widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
