@@ -12,12 +12,17 @@ import sys
 import time
 import unicodedata
 
-WARN_AT = 70  # percent used: bar turns yellow, and /compact is suggested for context
-CRIT_AT = 90  # percent used: bar turns red, and /compact is urged for context
-COST_STEPS = (5, 10, 20)  # dollars: cost turns yellow, orange, red
-COLD_TOKENS = 50_000  # cold cache: suggest a new session from this many tokens to re-cache
+# Defaults. To change one, put it in config.json next to this file (see docs/configuration.md).
+SETTINGS = {
+    "theme": "dark",  # "dark" or "light", to suit the terminal's background
+    "warn_at": 70,  # percent used: bar turns yellow, and /compact is suggested for context
+    "crit_at": 90,  # percent used: bar turns red, and /compact is urged for context
+    "cost_steps": [5, 10, 20],  # dollars: cost turns yellow, orange, red
+    "cold_tokens": 50000,  # cold cache: suggest a new session from this many tokens to re-cache
+    "max_name": 30,  # longest directory, branch or session name shown, in columns
+}
+
 BAR = 10  # cells in every bar
-MAX_NAME = 30  # longest directory, branch or session name shown, in columns
 MARGIN = 4  # columns Claude Code needs for its own spacing
 GAP = " │ "  # between grid columns
 DIVIDER = "  │  "  # between items that share a row
@@ -28,8 +33,7 @@ EIGHTHS = ("", "▏", "▎", "▍", "▌", "▋", "▊", "▉")  # partly filled
 LABEL = 7  # "Context"
 CARD = LABEL + 1 + BAR + 5  # label, bar, "100%"
 LEFT = 9  # "100% left"
-# The widest the one-row layout gets: "Context", "5-hour" and "Week" at 100%, "↻ 23h 59m" twice.
-ONE_ROW = (7 + 6 + 4) + 3 * (1 + BAR + 5 + 2 + LEFT) + 2 * (2 + 9) + 2 * len(DIVIDER)
+RESET_TIME = 11  # "  ↻ 23h 59m"
 
 RESET, BOLD = "\033[0m", "\033[1m"
 
@@ -38,31 +42,92 @@ def shade(code):
     return f"\033[38;5;{code}m"
 
 
-# How much is used or spent, and warnings.
-GREEN, YELLOW, ORANGE, RED = shade(114), shade(220), shade(215), shade(210)
-# One colour per field, bright enough to read on Ubuntu's default purple background.
-COLOURS = {
-    "directory": shade(229),  # pale yellow
-    "branch": shade(156),  # light green
-    "changed": shade(218),  # pink
-    "cache": shade(159),  # pale aqua
-    "name": shade(225),  # pale pink
-    "Context": shade(117),  # sky blue
-    "5-hour": shade(223),  # peach
-    "Week": shade(183),  # lavender
-    "advice": shade(255),  # white
+THEMES = {
+    "dark": {
+        # How much is used or spent, and warnings.
+        "green": shade(114), "yellow": shade(220), "orange": shade(215), "red": shade(210),
+        # One colour per field.
+        "model": "\033[36m",  # cyan
+        "directory": shade(229),  # pale yellow
+        "branch": shade(156),  # light green
+        "changed": shade(218),  # pink
+        "cache": shade(159),  # pale aqua
+        "name": shade(225),  # pale pink
+        "Context": shade(117),  # sky blue
+        "5-hour": shade(223),  # peach
+        "Week": shade(183),  # lavender
+        "Spend": shade(194),  # pale mint
+        "advice": shade(255),  # white
+        "low effort": shade(71),  # green
+        "medium effort": shade(33),  # blue
+        "high effort": shade(135),  # purple
+        "xhigh effort": shade(170),  # orchid
+        "max effort": BOLD + shade(199),  # hot pink
+        "other effort": shade(252),  # a level this script doesn't know yet
+        "lines": shade(246),  # dividers and the empty part of thin bars
+        "track": "\033[48;5;239m",  # background of solid bars
+    },
+    "light": {
+        "green": shade(22), "yellow": shade(94), "orange": shade(130), "red": shade(160),
+        "model": shade(24),
+        "directory": shade(58),
+        "branch": shade(28),
+        "changed": shade(162),
+        "cache": shade(23),
+        "name": shade(90),
+        "Context": shade(25),
+        "5-hour": shade(88),
+        "Week": shade(55),
+        "Spend": shade(95),
+        "advice": shade(235),
+        "low effort": shade(29),
+        "medium effort": shade(27),
+        "high effort": shade(92),
+        "xhigh effort": shade(127),
+        "max effort": BOLD + shade(161),
+        "other effort": shade(238),
+        "lines": shade(242),
+        "track": "\033[48;5;252m",
+    },
 }
-MODEL = "\033[36m"  # cyan
-EFFORT_COLOURS = {
-    "low": shade(71),  # green
-    "medium": shade(33),  # blue
-    "high": shade(135),  # purple
-    "xhigh": shade(170),  # orchid
-    "max": BOLD + shade(199),  # hot pink
-}
-OTHER_EFFORT = shade(252)  # a level this script doesn't know yet
-LINES = shade(246)  # dividers and the empty part of thin bars
-TRACK = "\033[48;5;239m"  # grey background of solid bars
+COLOURS = dict(THEMES["dark"])
+
+
+# --- settings: a bad value is reported and its default kept ---
+
+def valid(name, value):
+    def is_number(v, low, high):
+        return number(v) is not None and low <= v <= high
+
+    if name == "theme":
+        return isinstance(value, str) and value in THEMES
+    if name in ("warn_at", "crit_at"):
+        return is_number(value, 1, 100)
+    if name == "cost_steps":
+        return (isinstance(value, list) and len(value) == 3
+                and all(number(v) is not None for v in value) and value == sorted(value))
+    if name == "cold_tokens":
+        return number(value) is not None
+    return isinstance(value, int) and is_number(value, 8, 60)  # max_name
+
+
+def load_settings(file):
+    try:
+        with open(file, encoding="utf-8-sig") as stream:
+            chosen = json.load(stream)
+        if not isinstance(chosen, dict):
+            raise ValueError("it must be a JSON object")
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"statusline: ignoring {file}: {error}", file=sys.stderr)
+        return
+    for name, value in chosen.items():
+        if name in SETTINGS and valid(name, value):
+            SETTINGS[name] = value
+        else:
+            print(f"statusline: ignoring {name!r} in {file}: unknown name or bad value", file=sys.stderr)
+    COLOURS.update(THEMES[SETTINGS["theme"]])
 
 
 # --- reading fields: anything missing or malformed becomes None ---
@@ -126,9 +191,9 @@ def duration(seconds):
 
 def shorten(name):
     """Keep the start of a long name."""
-    if text_width(name) <= MAX_NAME:
+    if text_width(name) <= SETTINGS["max_name"]:
         return name
-    while text_width(name) > MAX_NAME - 1:
+    while text_width(name) > SETTINGS["max_name"] - 1:
         name = name[:-1]
     return name + "…"
 
@@ -176,12 +241,13 @@ def git_state(folder):
 
 
 def colour_for(used):
-    return RED if used >= CRIT_AT else YELLOW if used >= WARN_AT else GREEN
+    level = "red" if used >= SETTINGS["crit_at"] else "yellow" if used >= SETTINGS["warn_at"] else "green"
+    return COLOURS[level]
 
 
 def cost_colour(cost):
-    steps_passed = sum(round(cost, 2) >= step for step in COST_STEPS)
-    return (GREEN, YELLOW, ORANGE, RED)[steps_passed]
+    steps_passed = sum(round(cost, 2) >= step for step in SETTINGS["cost_steps"])
+    return COLOURS[("green", "yellow", "orange", "red")[steps_passed]]
 
 
 def steps(used, count):
@@ -195,9 +261,9 @@ def solid_bar(used):
     """Smooth blocks on a grey track; the last block fills in eighths."""
     whole, eighths = divmod(steps(used, BAR * 8), 8)
     filled = "█" * whole + EIGHTHS[eighths]
-    row = [(filled, TRACK + colour_for(used))] if filled else []
+    row = [(filled, COLOURS["track"] + colour_for(used))] if filled else []
     if len(filled) < BAR:
-        row.append((" " * (BAR - len(filled)), TRACK))
+        row.append((" " * (BAR - len(filled)), COLOURS["track"]))
     return row
 
 
@@ -206,7 +272,7 @@ def thin_bar(used):
     filled = steps(used, BAR)
     row = [("━" * filled, colour_for(used))] if filled else []
     if filled < BAR:
-        row.append(("─" * (BAR - filled), LINES))
+        row.append(("─" * (BAR - filled), COLOURS["lines"]))
     return row
 
 
@@ -219,6 +285,22 @@ def limit(data, name, now):
     if resets_at <= now:
         return None, None  # the window has reset, so the old figure is wrong
     return used, resets_at - now
+
+
+def meters(data, now):
+    """(label, percent used, seconds until reset) for each meter that applies to this account."""
+    context = percent(get(data, "context_window", "used_percentage"))
+    limits = {name: isinstance(get(data, "rate_limits", name), dict)
+              for name in ("five_hour", "seven_day", "spend_limit")}
+    found = [("Context", context, None)]
+    # Only Claude subscriptions have these. Before the first reply nobody's are known, so
+    # show them as unknown; after it, leave them out if none came.
+    replied = context is not None or isinstance(get(data, "prompt_cache"), dict)
+    if limits["five_hour"] or limits["seven_day"] or not (replied or limits["spend_limit"]):
+        found += [("5-hour", *limit(data, "five_hour", now)), ("Week", *limit(data, "seven_day", now))]
+    if limits["spend_limit"]:  # set by some organisations
+        found.append(("Spend", *limit(data, "spend_limit", now)))
+    return found
 
 
 def cache_is_warm(data, now):
@@ -238,7 +320,7 @@ def cache_state(data, now):
         return None
     colour = COLOURS["cache"]
     if not warm:
-        return [("cache ", colour), ("cold", YELLOW)]
+        return [("cache ", colour), ("cold", COLOURS["yellow"])]
     expires_at = number(get(data, "prompt_cache", "expires_at"))
     row = [("cache ", colour), ("warm", colour)]
     if expires_at is not None:
@@ -253,13 +335,13 @@ def advice(data, now):
     if used is None:
         return []
     colour = COLOURS["advice"]
-    if used >= CRIT_AT:
-        return [[("→ Run /compact now", BOLD + RED)], [("context is nearly full", colour)]]
-    if cache_is_warm(data, now) is False and tokens >= COLD_TOKENS:
-        return [[("→ New task? Start fresh with /clear", BOLD + YELLOW)],
+    if used >= SETTINGS["crit_at"]:
+        return [[("→ Run /compact now", BOLD + COLOURS["red"])], [("context is nearly full", colour)]]
+    if cache_is_warm(data, now) is False and tokens >= SETTINGS["cold_tokens"]:
+        return [[("→ New task? Start fresh with /clear", BOLD + COLOURS["yellow"])],
                 [(f"cache is cold, {tokens / 1000:.0f}k tokens to redo", colour)]]
-    if used >= WARN_AT:
-        return [[("→ Run /compact soon", BOLD + YELLOW)], [("or /clear for a new task", colour)]]
+    if used >= SETTINGS["warn_at"]:
+        return [[("→ Run /compact soon", BOLD + COLOURS["yellow"])], [("or /clear for a new task", colour)]]
     return []
 
 
@@ -269,9 +351,10 @@ def details(data, now, git, home):
     cost = number(get(data, "cost", "total_cost_usd"))
     name = text(get(data, "session_name"))
 
-    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + MODEL)]
+    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + COLOURS["model"])]
     if effort:
-        model += [(" · ", LINES), (f"{effort} effort", EFFORT_COLOURS.get(effort, OTHER_EFFORT))]
+        colour = COLOURS.get(f"{effort} effort", COLOURS["other effort"])
+        model += [(" · ", COLOURS["lines"]), (f"{effort} effort", colour)]
     items = [model]
     if folder := text(directory(data)):
         items.append([(shorten(folder_name(folder, home)), COLOURS["directory"])])
@@ -279,7 +362,7 @@ def details(data, now, git, home):
         ref, changed = git
         items.append([(shorten(ref), COLOURS["branch"])])
         if changed:
-            items[-1] += [(" · ", LINES), (f"{changed} changed", COLOURS["changed"])]
+            items[-1] += [(" · ", COLOURS["lines"]), (f"{changed} changed", COLOURS["changed"])]
     if cost is not None:
         items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost))])
     if cache := cache_state(data, now):
@@ -296,7 +379,7 @@ def pad(row, cells):
 def card(label, used, aligned=True, bar=solid_bar):
     """Label, bar and percent used; always CARD wide if aligned."""
     shown = UNKNOWN if used is None else f"{used}%"
-    style = LINES if used is None else BOLD + colour_for(used)
+    style = COLOURS["lines"] if used is None else BOLD + colour_for(used)
     colour = COLOURS[label]
     if aligned:
         label, shown = f"{label:<{LABEL}}", f"{shown:>4}"
@@ -318,7 +401,7 @@ def columns_of(cells, size):
     """Join cells into one row, padding all but the last to the same size."""
     row = []
     for cell in cells[:-1]:
-        row += pad(cell, size) + [(GAP, LINES)]
+        row += pad(cell, size) + [(GAP, COLOURS["lines"])]
     return row + cells[-1]
 
 
@@ -327,7 +410,7 @@ def flow(items, room):
     rows = []
     for item in items:
         if rows and width(rows[-1]) + len(DIVIDER) + width(item) <= room:
-            rows[-1] += [(DIVIDER, LINES)] + item
+            rows[-1] += [(DIVIDER, COLOURS["lines"])] + item
         else:
             rows.append(list(item))
     return rows
@@ -335,21 +418,21 @@ def flow(items, room):
 
 def render(data, columns, now, git=None, home=None):
     room = columns - MARGIN
-    meters = [
-        ("Context", percent(get(data, "context_window", "used_percentage")), None),
-        ("5-hour", *limit(data, "five_hour", now)),
-        ("Week", *limit(data, "seven_day", now)),
-    ]
+    shown = meters(data, now)
+    # The widest each layout can get, so it doesn't change with the numbers.
+    one_row = (sum(len(label) + 1 + BAR + 5 + 2 + LEFT + (0 if label == "Context" else RESET_TIME)
+                   for label, _, _ in shown) + len(DIVIDER) * (len(shown) - 1))
+    grid = CARD * len(shown) + len(GAP) * (len(shown) - 1)
 
     def full(aligned, bar):
         return [card(label, used, aligned, bar) + [("  ", "")] + remaining(label, used, seconds, aligned)
-                for label, used, seconds in meters]
+                for label, used, seconds in shown]
 
-    if room >= ONE_ROW:  # all on one row, evenly spaced
+    if room >= one_row:  # all on one row, evenly spaced
         body = flow(full(aligned=False, bar=solid_bar), room)
-    elif room >= CARD * 3 + len(GAP) * 2:  # a grid, with "left" under each bar
-        body = [columns_of([card(label, used) for label, used, _ in meters], CARD),
-                columns_of([remaining(*m) for m in meters], CARD)]
+    elif room >= grid:  # a grid, with "left" under each bar
+        body = [columns_of([card(label, used) for label, used, _ in shown], CARD),
+                columns_of([remaining(*meter) for meter in shown], CARD)]
     else:  # one meter per row
         body = full(aligned=True, bar=thin_bar)
     return [paint(row) for row in flow(details(data, now, git, home), room) + body
@@ -382,6 +465,7 @@ def terminal_columns():
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
+    load_settings(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"))
     now = time.time()
     if sys.argv[1:] == ["--demo"]:
         print("\n".join(render(demo(now), terminal_columns(), now, ("main", 3), "/home/you")))

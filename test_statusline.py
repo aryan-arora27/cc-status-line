@@ -1,6 +1,8 @@
+import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -90,20 +92,20 @@ class Layout(unittest.TestCase):
             self.assertEqual(len(seen), 1, (columns, seen))
 
     def test_rows_fit_and_nothing_is_dropped_at_every_width(self):
-        for used in (0, 80, 100):
+        names = ("five_hour", "seven_day", "spend_limit")
+        for used, limits in itertools.product((0, 80, 100), (names[:0], names[:2], names[2:], names)):
             window = {"used_percentage": used, "resets_at": NOW + 86_399}
-            data = session(context_window={"used_percentage": used},
-                           rate_limits={"five_hour": window, "seven_day": window})
+            data = session(context_window={"used_percentage": used}, rate_limits={n: window for n in limits})
             for columns in range(49, 260):
                 rows = plain(data, columns)
                 for row in rows:
                     self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
                 shown = "\n".join(rows)
                 for item in ("Opus 5.6 · high effort", "≈$1.84", "cache warm 52m", "“Fix login bug”",
-                             "Context", "5-hour", "Week"):
+                             "Context"):
                     self.assertIn(item, shown, columns)
-                self.assertEqual(shown.count(f"{100 - used}% left"), 3)
-                self.assertEqual(shown.count("↻ 23h 59m"), 2)
+                self.assertEqual(shown.count(f"{100 - used}% left"), 1 + len(limits))
+                self.assertEqual(shown.count("↻ 23h 59m"), len(limits))
 
     def test_every_bar_is_the_same_size(self):
         for bar in (s.solid_bar, s.thin_bar):
@@ -117,9 +119,12 @@ class Layout(unittest.TestCase):
 
 
 def meters(data):
-    """Each meter's text, by label, from the one-per-row layout."""
-    rows = [row for row in plain(data, 60) if re.search("[━─]", row)]
-    return {row.split()[0]: row[s.LABEL + 1:] for row in rows}
+    """Each meter's text, by label, as shown one per row."""
+    found = {}
+    for label, used, seconds in s.meters(data, NOW):
+        row = s.card(label, used, True, s.thin_bar) + [("  ", "")] + s.remaining(label, used, seconds, True)
+        found[label] = "".join(part for part, _ in row)[s.LABEL + 1:]
+    return found
 
 
 class Values(unittest.TestCase):
@@ -127,10 +132,25 @@ class Values(unittest.TestCase):
         self.assertRegex(shown, "^─+ +–  no data yet$")
 
     def test_first_run_shows_unknown_not_zero(self):
-        shown = meters(session(context_window={"used_percentage": None}, rate_limits=None))
+        shown = meters(session(context_window={"used_percentage": None}, prompt_cache=None, rate_limits=None))
         self.assertEqual(list(shown), ["Context", "5-hour", "Week"])
         for value in shown.values():
             self.assertUnknown(value)
+
+    def test_accounts_without_limits_show_only_context(self):
+        for limits in (None, {}, "no"):
+            self.assertEqual(list(meters(session(rate_limits=limits))), ["Context"])
+        # Right after /compact the context is unknown, but it is still known that there are no limits.
+        compacted = session(rate_limits=None, context_window={"used_percentage": None})
+        self.assertEqual(list(meters(compacted)), ["Context"])
+
+    def test_spend_limit(self):
+        spend = {"used_percentage": 62.8, "resets_at": NOW + 86400 * 20}
+        shown = meters(session(rate_limits={"spend_limit": spend}))
+        self.assertEqual(list(shown), ["Context", "Spend"])
+        self.assertIn("63%  37% left   ↻ 20d 0h", shown["Spend"])
+        self.assertEqual(list(meters(session(rate_limits={**session()["rate_limits"], "spend_limit": spend}))),
+                         ["Context", "5-hour", "Week", "Spend"])
 
     def test_one_missing_limit_leaves_the_other(self):
         shown = meters(session(rate_limits={"seven_day": {"used_percentage": 41}}))
@@ -152,21 +172,21 @@ class Values(unittest.TestCase):
             self.assertTrue(plain(data)[0].startswith("Claude"))
 
     def test_cost_colour_rises(self):
-        for cost, colour in ((0, s.GREEN), (4.99, s.GREEN), (5, s.YELLOW), (10, s.ORANGE), (20, s.RED), (999, s.RED)):
-            self.assertEqual(s.cost_colour(cost), colour, cost)
+        for cost, colour in ((0, "green"), (4.99, "green"), (5, "yellow"), (10, "orange"), (20, "red"), (999, "red")):
+            self.assertEqual(s.cost_colour(cost), s.COLOURS[colour], cost)
 
     def test_each_effort_has_its_own_colour(self):
-        self.assertEqual(len(set(s.EFFORT_COLOURS.values())), 5)
-        for level, colour in (*s.EFFORT_COLOURS.items(), ("brand-new", s.OTHER_EFFORT)):
+        for level in ("low", "medium", "high", "xhigh", "max", "brand-new"):
+            colour = s.COLOURS.get(f"{level} effort", s.COLOURS["other effort"])
             row = s.render(session(effort={"level": level}), 300, NOW)[0]
             self.assertIn(f"{colour}{level} effort", row)
 
-    def test_no_two_fields_share_a_colour(self):
-        used = [s.MODEL, *s.COLOURS.values(), *s.EFFORT_COLOURS.values(), s.OTHER_EFFORT,
-                s.GREEN, s.YELLOW, s.ORANGE, s.RED]
-        self.assertEqual(len(set(used)), len(used))
+    def test_themes(self):
+        self.assertEqual(*(set(theme) for theme in s.THEMES.values()))
+        for name, theme in s.THEMES.items():
+            self.assertEqual(len(set(theme.values())), len(theme), f"{name}: two fields share a colour")
 
-    def test_colours_are_readable_on_dark_terminals(self):
+    def test_colours_are_readable(self):
         def luminance(rgb):
             parts = [c / 255 for c in rgb]
             parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
@@ -179,15 +199,20 @@ class Values(unittest.TestCase):
             code -= 16
             return [55 + 40 * c if c else 0 for c in (code // 36, code // 6 % 6, code % 6)]
 
-        # Ubuntu's purple, GNOME's dark default, and plain dark grey.
-        for background in ((0x30, 0x0A, 0x24), (0x17, 0x14, 0x21), (0x1E, 0x1E, 0x1E)):
-            def contrast(style):
-                return (luminance(rgb(style)) + 0.05) / (luminance(background) + 0.05)
-
-            for style in (*s.COLOURS.values(), s.GREEN, s.YELLOW, s.ORANGE, s.RED):
-                self.assertGreaterEqual(contrast(style), 7, (style, background))
-            for style in (*s.EFFORT_COLOURS.values(), s.LINES):
-                self.assertGreaterEqual(contrast(style), 4, (style, background))
+        # Ubuntu's purple, GNOME's dark default, plain dark grey and black; then white and near-white.
+        backgrounds = {
+            "dark": ((0x30, 0x0A, 0x24), (0x17, 0x14, 0x21), (0x1E, 0x1E, 0x1E), (0, 0, 0)),
+            "light": ((255, 255, 255), (0xFA, 0xFA, 0xFA)),
+        }
+        for name, theme in s.THEMES.items():
+            for background in backgrounds[name]:
+                for field, style in theme.items():
+                    if "38;5;" not in style:  # the bar track, and cyan, which the terminal defines
+                        continue
+                    light, dark = sorted((luminance(rgb(style)), luminance(background)), reverse=True)
+                    soft = name == "light" or "effort" in field or field == "lines"
+                    self.assertGreaterEqual((light + 0.05) / (dark + 0.05),
+                                            4 if soft else 7, (name, field, background))
 
     def test_all_text_is_coloured(self):
         for used in (42, 75, 95):
@@ -244,8 +269,8 @@ class Values(unittest.TestCase):
         self.assertIn("100%  0% left", row)
 
     def test_colour_thresholds(self):
-        for used, colour in ((69, s.GREEN), (70, s.YELLOW), (89, s.YELLOW), (90, s.RED)):
-            self.assertEqual(s.thin_bar(used)[0][1], colour, used)
+        for used, colour in ((69, "green"), (70, "yellow"), (89, "yellow"), (90, "red")):
+            self.assertEqual(s.thin_bar(used)[0][1], s.COLOURS[colour], used)
 
     def test_bar_ends(self):
         for used, filled in ((None, 0), (0, 0), (1, 1), (21, 2), (29, 3), (50, 5), (99, 9), (100, 10)):
@@ -319,7 +344,7 @@ class Place(unittest.TestCase):
     def test_long_names_fit_and_keep_their_start(self):
         self.assertTrue(s.shorten("feat/" + "x" * 80).startswith("feat/xx"))
         for name in ("x" * 90, "/" + "x" * 90, "項目/" * 30, "項" * 60):
-            self.assertLessEqual(s.text_width(s.shorten(name)), s.MAX_NAME)
+            self.assertLessEqual(s.text_width(s.shorten(name)), s.SETTINGS["max_name"])
             data = session(cwd=name, session_name=name)
             for columns in range(49, 200):
                 for row in plain(data, columns, git=(name, 9999)):
@@ -327,10 +352,17 @@ class Place(unittest.TestCase):
 
 
 class Script(unittest.TestCase):
+    def setUp(self):
+        # A copy, so that your own config.json can't affect the tests.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        shutil.copy(ROOT / "statusline.py", self.folder)
+
     def run_script(self, stdin, *args, columns="80"):
         # LC_ALL=C: output must be UTF-8 whatever the locale.
         env = {**os.environ, "COLUMNS": columns, "LC_ALL": "C", "PYTHONUTF8": "0"}
-        return subprocess.run([sys.executable, ROOT / "statusline.py", *args],
+        return subprocess.run([sys.executable, self.folder / "statusline.py", *args],
                               input=stdin, capture_output=True, env=env)
 
     def test_reads_stdin(self):
@@ -344,6 +376,29 @@ class Script(unittest.TestCase):
         self.assertEqual((done.returncode, done.stderr), (0, b""))
         self.assertEqual(len(done.stdout.decode().splitlines()), 5)
 
+    def configured(self, config):
+        (self.folder / "config.json").write_text(config, encoding="utf-8")
+        done = self.run_script(json.dumps(session(context_window={"used_percentage": 60})).encode())
+        self.assertEqual(done.returncode, 0)
+        return done.stdout.decode(), done.stderr.decode()
+
+    def test_config_changes_settings(self):
+        out, err = self.configured('{"theme": "light", "warn_at": 55, "cost_steps": [1, 2, 3]}')
+        self.assertEqual(err, "")
+        self.assertIn("/compact soon", out)
+        light = s.THEMES["light"]
+        self.assertIn(light["Context"] + "Context", out)
+        self.assertIn(light["yellow"] + "≈$1.84", out)
+
+    def test_bad_config_keeps_defaults_and_says_so(self):
+        default, _ = self.configured("{}")
+        for config in ("{oops", "[]", '{"theme": "blue"}', '{"theme": []}', '{"warn_at": "x"}', '{"crit_at": true}',
+                       '{"cost_steps": [3, 2, 1]}', '{"cost_steps": [1, "a", 2]}', '{"max_name": 1}',
+                       '{"max_name": 20.5}', '{"cold_tokens": -1}', '{"typo": 1}'):
+            out, err = self.configured(config)
+            self.assertEqual(out, default, config)
+            self.assertIn("ignoring", err, config)
+
     def test_unreadable_input_says_so(self):
         for stdin in (b"", b"{oops", b"\xff\xfe\xfa"):
             done = self.run_script(stdin)
@@ -355,15 +410,22 @@ class Script(unittest.TestCase):
 class Docs(unittest.TestCase):
     def test_links_resolve(self):
         for page in (ROOT / "README.md", *(ROOT / "docs").glob("*.md")):
-            for link in re.findall(r"\]\(([^)#]+)", page.read_text()):
+            for link in re.findall(r"\]\(([^)#]+)", page.read_text(encoding="utf-8")):
                 if not link.startswith("http"):
                     self.assertTrue((page.parent / link).exists(), f"{page.name}: {link}")
 
     def test_settings_are_documented(self):
-        setup = (ROOT / "docs/setup.md").read_text()
-        for name in ("WARN_AT", "CRIT_AT", "BAR", "MAX_NAME", "COST_STEPS", "COLD_TOKENS", "MARGIN"):
-            value = getattr(s, name)
-            self.assertIn(f"`{name}` (default `{value}`)", setup)
+        page = (ROOT / "docs/configuration.md").read_text(encoding="utf-8")
+        for name, value in s.SETTINGS.items():
+            self.assertIn(f"`{name}` (default `{json.dumps(value)}`)", page)
+        example = json.loads(re.search(r"```json\n(.*?)```", page, re.S)[1])
+        for name, value in example.items():
+            self.assertTrue(s.valid(name, value), name)
+
+    def test_installer_options_are_documented(self):
+        pages = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
+        for option in re.findall(r'add_argument\("(--[a-z]+)"', (ROOT / "install.py").read_text(encoding="utf-8")):
+            self.assertIn(option, pages)
 
 
 if __name__ == "__main__":
