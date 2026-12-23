@@ -9,6 +9,8 @@ flowchart LR
 
 Claude Code runs the script after each reply and every 30 seconds. The script reads the JSON, prints the rows and
 exits. It keeps no state, makes no network calls and reads no credentials.
+Settings come from an optional `config.json` beside the script. `install.py` is separate: it only edits Claude Code's
+settings, and never runs after that.
 Field reference: <https://code.claude.com/docs/en/statusline>.
 
 ## What each item means
@@ -16,8 +18,10 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 - **Context** is `context_window.used_percentage`. With auto-compact on, 100% is the auto-compact window, not the
   model's full context window.
 - **5-hour** and **Week** are `rate_limits.five_hour` and `rate_limits.seven_day`. Claude Code sends them only for
-  Claude subscriptions, after the first reply.
-- **Directory** is the last part of `workspace.current_dir`, or `~` for your home folder, so it follows Claude if it moves to another folder.
+  Claude subscriptions, after the first reply. If a reply has come without them, the meters are left out.
+- **Spend** is `rate_limits.spend_limit`, which only some organisations' gateways send.
+- **Directory** is the last part of `workspace.current_dir`, or `~` for your home folder. It follows Claude if it moves
+  to another folder.
 - **Branch** comes from running `git` in that directory, because Claude Code sends no current branch. With no branch
   checked out it shows `commit` and the short id instead. Outside a git repository it is left out.
 - **Changed** counts files with uncommitted changes in the whole repository, including new files git doesn't ignore. A new
@@ -36,7 +40,7 @@ Shown at the bottom only when a rule matches. The first match wins:
 2. Cache cold with at least 50,000 tokens to re-cache: start fresh with `/clear` if you are moving to a new task.
 3. Context at 70% or more: run `/compact` soon, or `/clear` for a new task.
 
-The thresholds are judgement calls, not official figures. The script can't tell whether your task is finished, so it
+The thresholds are judgement calls, not official figures, and [can be changed](configuration.md). The script can't tell whether your task is finished, so it
 words `/clear` as a choice. It never runs a command itself.
 
 ## Decisions
@@ -44,15 +48,20 @@ words `/clear` as a choice. It never runs a command itself.
 - **One meaning per colour.** Green, yellow, orange and red mean how much is used or spent. Effort has its own scale:
   green, blue, purple, orchid, hot pink. Cyan is the model. Every other field has its own bright colour, and a meter's
   text shares its label's colour.
-- **Readable on Ubuntu's default terminal.** A test holds field colours to a contrast of at least 7:1 on Ubuntu's purple
-  and two other dark backgrounds, and effort colours to 4:1. Soft warm shades and faint text were tried and were hard
-  to read. The colours don't suit a light background.
+- **Readable colours, with a theme for each background.** In the dark theme, tests hold field colours to a contrast of at
+  least 7:1 on four dark backgrounds, and effort colours to 4:1. In the light theme, every colour has at least 4:1 on
+  white. Soft warm shades and faint text were tried and were hard to read. The script can't see the terminal's
+  background, so you choose the theme.
+- **`config.json`, not edits to the script,** so that `git pull` never conflicts with your choices.
+- **The installer saves the full path of Python.** A plain `python3` can mean another version inside a virtual
+  environment or a project with its own Python. The cost is reinstalling if that Python is removed.
+- **The installer never replaces another status line unless told to,** and stops on settings it can't read.
 - **Session facts on top, meters below.** All bars are identical. In the grid and one-per-row layouts, fixed widths
   keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
   widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
   meter reads as one block. The number beside a bar is the percent used.
-- **Use the width before adding rows.** From 134 columns, the meters share one row. From 79, they take two, with
-  "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
+- **Use the width before adding rows.** With three meters, they share one row from 134 columns. From 79, they take
+  two, with "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
   row were tried and rejected, because their lengths couldn't be compared.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
@@ -69,11 +78,13 @@ words `/clear` as a choice. It never runs a command itself.
 
 - A missing or malformed field blanks only its own item.
 - If `git` is missing, fails or takes over a second, only the branch or the count is left out.
+- A bad setting in `config.json` is reported on stderr and its default is used.
 - Unreadable input prints a short message in place of the rows, with the reason on stderr.
 
 ## Known limits
 
 - Numbers are as of the last reply, so usage from another session appears only after this one's next reply.
+- Windows is supported only through WSL.
 - Below 49 columns, rows can be wider than the terminal.
 - Two folders with the same name look alike, because only the last part of the path is shown.
 - A branch switched or file changed while you are idle shows at the next refresh, up to 30 seconds later.
