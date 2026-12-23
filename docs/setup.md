@@ -25,7 +25,7 @@ Edit the constants at the top of `statusline.py`:
 - `WARN_AT` (default `70`): percent used at which a bar turns yellow.
 - `CRIT_AT` (default `90`): percent used at which a bar turns red.
 - `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
-- `MAX_NAME` (default `36`): longest directory or branch name shown before it is shortened with `…`.
+- `MAX_NAME` (default `36`): longest directory, branch or session name shown before it is shortened with `…`.
 - `MARGIN` (default `4`): columns left free for Claude Code's own spacing.
 
 The script also reads `COLUMNS`, which Claude Code sets to the terminal width. Without it, 80 is assumed.

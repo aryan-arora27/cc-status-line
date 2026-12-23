@@ -5,7 +5,7 @@ python3 -m unittest
 ```
 
 The tests cover all three layouts, equal bars, steady columns, row width from 49 to 259 columns, first run, missing and malformed fields, limits that
-have already reset, colour thresholds, directory and branch names (using temporary git
+have already reset, colour thresholds, cache states, directory and branch names (using temporary git
 repositories), unreadable input, and the links and settings in these docs. They use made-up
 data and never touch your settings.
 

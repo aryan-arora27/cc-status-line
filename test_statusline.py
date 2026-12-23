@@ -17,7 +17,8 @@ def session(**changes):
     data = {
         "model": {"display_name": "Opus 5.6"},
         "effort": {"level": "high"},
-        "version": "2.1.357",
+        "session_name": "Fix login bug",
+        "prompt_cache": {"warm": True, "caching_observed": True, "expires_at": NOW + 3120},
         "cost": {"total_cost_usd": 1.84, "total_duration_ms": 42 * 60_000},
         "context_window": {"used_percentage": 42},
         "rate_limits": {
@@ -34,11 +35,19 @@ def plain(data, columns=80, **place):
 
 
 class Layout(unittest.TestCase):
-    top = "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  v2.1.357"
+    def test_facts_order(self):
+        self.assertEqual(plain(session(), 300)[0],
+                         "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  cache warm 52m"
+                         "  │  “Fix login bug”")
+
+    def test_facts_wrap_when_the_row_is_full(self):
+        self.assertEqual(plain(session(), 80)[:2], [
+            "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  cache warm 52m",
+            "“Fix login bug”",
+        ])
 
     def test_wide(self):
-        self.assertEqual(plain(session(), 134), [
-            self.top,
+        self.assertEqual(plain(session(), 134)[1:], [
             "Context ━━━━────── 42%  58% left  │  "
             "5-hour ━━──────── 24%  76% left  ↻ 2h 10m  │  "
             "Week ━━━━────── 41%  59% left  ↻ 3d 4h",
@@ -53,14 +62,13 @@ class Layout(unittest.TestCase):
         self.assertEqual(row.count("  │  "), 2)
 
     def test_80_columns(self):
-        self.assertEqual(plain(session(), 80), [
-            self.top,
+        self.assertEqual(plain(session(), 80)[2:], [
             "Context ━━━━──────  42% │ 5-hour  ━━────────  24% │ Week    ━━━━──────  41%",
             "58% left                │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h",
         ])
 
     def test_narrow(self):
-        self.assertEqual(plain(session(), 78)[1:], [
+        self.assertEqual(plain(session(), 78)[2:], [
             "Context ━━━━──────  42%  58% left",
             "5-hour  ━━────────  24%  76% left   ↻ 2h 10m",
             "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
@@ -71,7 +79,7 @@ class Layout(unittest.TestCase):
             window = {"used_percentage": used, "resets_at": NOW + seconds}
             data = session(context_window={"used_percentage": used},
                            rate_limits={"five_hour": window, "seven_day": window})
-            rows = plain(data, columns)[1:]
+            rows = plain(data, columns)[2:]
             return len(rows), [rows[0].find(x) for x in ("Context", "5-hour", "Week")]
 
         for columns in (60, 80):
@@ -89,7 +97,7 @@ class Layout(unittest.TestCase):
                 for row in rows:
                     self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
                 shown = "\n".join(rows)
-                for item in ("Opus 5.6 · high effort", "≈$1.84", "42m", "v2.1.357",
+                for item in ("Opus 5.6 · high effort", "≈$1.84", "42m", "cache warm 52m", "“Fix login bug”",
                              "Context", "5-hour", "Week"):
                     self.assertIn(item, shown, columns)
                 self.assertEqual(shown.count(f"{100 - used}% left"), 3)
@@ -136,6 +144,23 @@ class Values(unittest.TestCase):
         for data in (None, [], "x", 3, {}, {"model": 1, "cost": [], "rate_limits": "no"}):
             self.assertTrue(plain(data)[0].startswith("Claude"))
 
+    def test_cache_states(self):
+        def shown(**cache):
+            row = "  ".join(plain(session(prompt_cache=cache), 300))
+            found = re.search(r"cache .*?(?=  )", row)
+            return found and found[0]
+
+        self.assertEqual(shown(warm=True, expires_at=NOW + 240), "cache warm 4m")
+        self.assertEqual(shown(warm=True, expires_at=None), "cache warm")
+        self.assertEqual(shown(warm=True, expires_at=NOW), "cache cold")
+        self.assertEqual(shown(warm=False, expires_at=None), "cache cold")
+        self.assertIsNone(shown(warm=False, caching_observed=False))
+        self.assertIsNone(shown(warm="yes"))
+        self.assertIsNone(shown())
+
+    def test_no_session_name_yet(self):
+        self.assertNotIn("“", "".join(plain(session(session_name=None))))
+
     def test_control_characters_are_removed(self):
         row = plain(session(model={"display_name": "Op\nus\033"}))[0]
         self.assertTrue(row.startswith("Opus · "))
@@ -164,9 +189,10 @@ class Place(unittest.TestCase):
 
     def test_directory_and_branch_are_shown(self):
         data = session(workspace={"current_dir": "/home/me/app"})
-        self.assertEqual(plain(data, 134, branch=("main", "branch"), home="/home/me")[0],
+        self.assertEqual(plain(data, 300, branch=("main", "branch"), home="/home/me")[0],
                          "Opus 5.6 · high effort  │  ~/app  │  main branch  │  ≈$1.84 cost"
-                         "  │  42m session  │  v2.1.357")
+                         "  │  42m session  │  cache warm 52m"
+                         "  │  “Fix login bug”")
 
     def test_no_branch_outside_git(self):
         self.assertNotIn("branch", "".join(plain(session(cwd="/srv"))))
@@ -194,11 +220,11 @@ class Place(unittest.TestCase):
     def test_long_names_fit_and_keep_the_useful_end(self):
         path = s.short_path("/srv/" + "deep/" * 20 + "app", None)
         self.assertTrue(path.startswith("…/deep/") and path.endswith("/app"), path)
-        self.assertTrue(s.short_branch("feat/" + "x" * 80).startswith("feat/xx"))
+        self.assertTrue(s.shorten("feat/" + "x" * 80).startswith("feat/xx"))
         for name in ("x" * 90, "/" + "x" * 90, "項目/" * 30, "項" * 60):
             self.assertLessEqual(s.text_width(s.short_path(name, None)), s.MAX_NAME)
-            self.assertLessEqual(s.text_width(s.short_branch(name)), s.MAX_NAME)
-            data = session(cwd=name)
+            self.assertLessEqual(s.text_width(s.shorten(name)), s.MAX_NAME)
+            data = session(cwd=name, session_name=name)
             for columns in range(49, 200):
                 for row in plain(data, columns, branch=(name, "branch")):
                     self.assertLessEqual(s.text_width(row), columns - s.MARGIN)

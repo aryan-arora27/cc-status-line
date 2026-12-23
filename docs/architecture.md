@@ -22,6 +22,10 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
   checked out it shows the short commit id, labelled "commit", instead. Outside a git repository it is left out.
 - **Cost** is an estimate at list price, not a bill, so it has a `≈`. It resets on `/clear`.
 - **Time** is how long the session has been open, including earlier parts of a resumed session.
+- **Cache** says whether the prompt cache is still warm, and for how long. Once it is `cold`, the next message has to
+  cache the context again, which uses more of the limits. It is hidden if caching is off or not reported.
+- **Session name** (in quotes) is the one set with `--name` or `/rename`, otherwise the title Claude Code generates. It is
+  left out until there is one, and comes last because its length varies most.
 
 ## Decisions
 

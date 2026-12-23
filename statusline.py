@@ -15,7 +15,7 @@ import unicodedata
 WARN_AT = 70  # percent used: bar turns yellow
 CRIT_AT = 90  # percent used: bar turns red
 BAR = 10  # cells in every bar
-MAX_NAME = 36  # longest directory or branch shown, in columns
+MAX_NAME = 36  # longest directory, branch or session name shown, in columns
 MARGIN = 4  # columns Claude Code needs for its own spacing
 GAP = " │ "  # between grid columns
 DIVIDER = "  │  "  # between items that share a row
@@ -92,8 +92,8 @@ def duration(seconds):
     return f"{hours}h {mins}m" if hours else f"{mins}m"
 
 
-def short_branch(name):
-    """Keep the start of a long branch name."""
+def shorten(name):
+    """Keep the start of a long name."""
     if text_width(name) <= MAX_NAME:
         return name
     while text_width(name) > MAX_NAME - 1:
@@ -159,12 +159,27 @@ def limit(data, name, now):
     return used, resets_at - now
 
 
-def details(data, branch, home):
+def cache_state(data, now):
+    """The prompt cache as a row fragment, or None if there is nothing to report."""
+    cache = get(data, "prompt_cache")
+    warm = get(cache, "warm")
+    if not isinstance(warm, bool) or get(cache, "caching_observed") is False:
+        return None
+    expires_at = number(get(cache, "expires_at"))
+    if not warm or (expires_at is not None and expires_at <= now):
+        return [("cache ", DIM), ("cold", YELLOW)]
+    row = [("cache ", DIM), ("warm", "")]
+    if expires_at is not None:
+        row.append((f" {duration(expires_at - now)}", DIM))
+    return row
+
+
+def details(data, now, branch, home):
     """Session facts, one row fragment each."""
     effort = text(get(data, "effort", "level"))
     cost = number(get(data, "cost", "total_cost_usd"))
     elapsed = number(get(data, "cost", "total_duration_ms"))
-    version = text(get(data, "version"))
+    name = text(get(data, "session_name"))
 
     model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + CYAN)]
     if effort:
@@ -173,14 +188,16 @@ def details(data, branch, home):
     if folder := text(directory(data)):
         items.append([(short_path(folder, home), "")])
     if branch:
-        name, kind = branch
-        items.append([(short_branch(name), ""), (f" {kind}", DIM)])
+        ref, kind = branch
+        items.append([(shorten(ref), ""), (f" {kind}", DIM)])
     if cost is not None:
         items.append([(f"≈${cost:.2f}", BOLD), (" cost", DIM)])
     if elapsed is not None:
         items.append([(duration(elapsed / 1000), ""), (" session", DIM)])
-    if version:
-        items.append([(f"v{version}", DIM)])
+    if cache := cache_state(data, now):
+        items.append(cache)
+    if name:
+        items.append([(f"“{shorten(name)}”", "")])
     return items
 
 
@@ -245,14 +262,15 @@ def render(data, columns, now, branch=None, home=None):
                 columns_of([remaining(used, seconds) for _, used, seconds in meters], CARD)]
     else:  # one meter per row
         body = full(aligned=True)
-    return [paint(row) for row in flow(details(data, branch, home), room) + body]
+    return [paint(row) for row in flow(details(data, now, branch, home), room) + body]
 
 
 def demo(now):
     return {
         "model": {"display_name": "Opus 5.6"},
         "effort": {"level": "high"},
-        "version": "2.1.357",
+        "session_name": "Fix login bug",
+        "prompt_cache": {"warm": True, "caching_observed": True, "expires_at": now + 3_150},
         "workspace": {"current_dir": "/home/you/projects/my-app"},
         "cost": {"total_cost_usd": 1.84, "total_duration_ms": 2_520_000},
         "context_window": {"used_percentage": 42},
