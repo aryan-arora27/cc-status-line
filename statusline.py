@@ -12,14 +12,21 @@ import time
 
 WARN_AT = 70  # percent used: bar turns yellow
 CRIT_AT = 90  # percent used: bar turns red
-MIN_BAR = 5  # shortest bar, in cells
-MAX_BAR = 12  # longest bar, in cells
+BAR = 10  # cells in every bar
 MARGIN = 4  # columns Claude Code needs for its own spacing
-GAP = "   "
+GAP = "   "  # between meters
+DIVIDER = "  │  "  # between session facts
 UNKNOWN = "–"
+
+# Fixed widths, so columns stay put while the numbers change.
+LABEL = 7  # "Context"
+CARD = LABEL + 1 + BAR + 5  # label, bar, "100%"
+LEFT = 9  # "100% left"
+INLINE = CARD + 2 + LEFT + 2 + 9  # card, left, "↻ 23h 59m"
 
 RESET, DIM, BOLD = "\033[0m", "\033[2m", "\033[1m"
 GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
+CYAN = "\033[36m"
 
 
 # --- reading fields: anything missing or malformed becomes None ---
@@ -75,13 +82,16 @@ def duration(seconds):
     return f"{hours}h {mins}m" if hours else f"{mins}m"
 
 
-def bar(used, cells):
+def colour_for(used):
+    return RED if used >= CRIT_AT else YELLOW if used >= WARN_AT else GREEN
+
+
+def bar(used):
     """Empty only at 0% and full only at 100%, so the ends can be trusted."""
-    filled = 0
-    if used:
-        filled = max(1, used * cells // 100)
-    colour = RED if (used or 0) >= CRIT_AT else YELLOW if (used or 0) >= WARN_AT else GREEN
-    return [("█" * filled, colour), ("░" * (cells - filled), DIM)]
+    if not used:
+        return [("─" * BAR, DIM)]
+    filled = max(1, used * BAR // 100)
+    return [("━" * filled, colour_for(used)), ("─" * (BAR - filled), DIM)]
 
 
 def limit(data, name, now):
@@ -102,38 +112,60 @@ def details(data):
     elapsed = number(get(data, "cost", "total_duration_ms"))
     version = text(get(data, "version"))
 
-    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD)]
+    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + CYAN)]
     if effort:
-        model += [(" · ", DIM), (f"{effort} effort", "")]
+        model.append((f" · {effort} effort", ""))
     items = [model]
     if cost is not None:
-        items.append([(f"≈${cost:.2f}", ""), (" this session", DIM)])
+        items.append([(f"≈${cost:.2f}", BOLD), (" cost", DIM)])
     if elapsed is not None:
-        items.append([(duration(elapsed / 1000), DIM)])
+        items.append([(duration(elapsed / 1000), ""), (" session", DIM)])
     if version:
         items.append([(f"v{version}", DIM)])
     return items
 
 
-def meter(label, used, left_seconds, cells):
-    row = [(f"{label} ", DIM), *bar(used, cells), (" ", "")]
+def pad(row, cells):
+    return row + [(" " * (cells - width(row)), "")]
+
+
+def card(label, used):
+    """Label, bar and percent used; always CARD wide."""
+    shown = UNKNOWN if used is None else f"{used}%"
+    style = DIM if used is None else BOLD + colour_for(used)
+    return [(f"{label:<{LABEL}} ", ""), *bar(used), (f"{shown:>5}", style)]
+
+
+def remaining(used, left_seconds):
     if used is None:
-        return row + [(UNKNOWN, DIM)]
-    row += [(f"{used}% used", ""), (f" {100 - used}% left", DIM)]
+        return [("no data yet", DIM)]
+    row = [(f"{100 - used}% left", DIM)]
     if left_seconds is not None:
-        row.append((f" ↻ {duration(left_seconds)}", DIM))
+        row = pad(row, LEFT) + [(f"  ↻ {duration(left_seconds)}", DIM)]
     return row
+
+
+def columns_of(cells, size):
+    """Join cells into one row, padding all but the last to the same size."""
+    row = []
+    for cell in cells[:-1]:
+        row += pad(cell, size) + [(GAP, "")]
+    return row + cells[-1]
 
 
 def flow(items, room):
     """Fill each row left to right; start a new one only when the next item won't fit."""
     rows = []
     for item in items:
-        if rows and width(rows[-1]) + len(GAP) + width(item) <= room:
-            rows[-1] += [(GAP, "")] + item
+        if rows and width(rows[-1]) + len(DIVIDER) + width(item) <= room:
+            rows[-1] += [(DIVIDER, DIM)] + item
         else:
             rows.append(list(item))
     return rows
+
+
+def across(size, count):
+    return size * count + len(GAP) * (count - 1)
 
 
 def render(data, columns, now):
@@ -143,15 +175,17 @@ def render(data, columns, now):
         ("5-hour", *limit(data, "five_hour", now)),
         ("Week", *limit(data, "seven_day", now)),
     ]
-    def cost_of(rows):
-        return max(map(width, rows)) > room, len(rows)
+    cards = [card(label, used) for label, used, _ in meters]
+    lefts = [remaining(used, seconds) for _, used, seconds in meters]
+    inline = [c + [("  ", "")] + left for c, left in zip(cards, lefts)]
 
-    # Rows that fit, then fewest rows, then the longest bar (min keeps the first of equals).
-    layouts = (
-        flow(details(data) + [meter(*m, cells) for m in meters], room)
-        for cells in range(MAX_BAR, MIN_BAR - 1, -1)
-    )
-    return [paint(row) for row in min(layouts, key=cost_of)]
+    if room >= across(INLINE, 3):  # side by side, all on one row
+        body = [columns_of(inline, INLINE)]
+    elif room >= across(CARD, 3):  # side by side, "left" under each bar
+        body = [columns_of(cards, CARD), columns_of(lefts, CARD)]
+    else:  # one meter per row
+        body = inline
+    return [paint(row) for row in flow(details(data), room) + body]
 
 
 def demo(now):

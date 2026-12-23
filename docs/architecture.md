@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     A[Claude Code] -->|session JSON on stdin| B[statusline.py]
-    B -->|1 or more coloured rows| C[Below the prompt]
+    B -->|2 or more coloured rows| C[Below the prompt]
 ```
 
 Claude Code runs the script after each reply and every 30 seconds. The script reads the JSON, prints the rows and
@@ -21,10 +21,12 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 
 ## Decisions
 
-- **Fill each row before starting another.** Items keep one order and wrap only when the next one doesn't fit, so
-  nothing is ever dropped. Bars take the longest length that doesn't add a row. With typical values that is three rows
-  at 80 columns and one row from about 180. Fixed two-row and four-row layouts were rejected for wasting width.
-- **Unknown is `–`, never 0%.** A false 0% would look like a full budget.
+- **Session facts on top, meters below.** The meters are equal columns with identical bars, and fixed widths keep them
+  still as the numbers change. The number beside a bar is the percent used.
+- **Use the width before adding rows.** From 145 columns, everything is on two rows. From 79, there are three, with
+  "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
+  row were tried and rejected, because their lengths couldn't be compared.
+- **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
 - **A bar is empty only at 0% and full only at 100%.** In between it rounds down, but shows at least one cell.
 - **Python, not Bash with `jq`:** easier to test, and checking field types is simpler.
@@ -37,5 +39,5 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 ## Known limits
 
 - Numbers are as of the last reply, so usage from another session appears only after this one's next reply.
-- Below about 45 columns, rows can be wider than the terminal.
+- Below 49 columns, rows can be wider than the terminal.
 - Width counts each character as one column, which would be wrong for a model name with wide characters.

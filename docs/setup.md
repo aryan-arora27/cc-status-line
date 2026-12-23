@@ -24,7 +24,7 @@ Edit the constants at the top of `statusline.py`:
 
 - `WARN_AT` (default `70`): percent used at which a bar turns yellow.
 - `CRIT_AT` (default `90`): percent used at which a bar turns red.
-- `MIN_BAR` (default `5`) and `MAX_BAR` (default `12`): shortest and longest bar, in characters.
+- `BAR` (default `10`): length of every bar, in characters. Longer bars need a wider terminal for each layout.
 - `MARGIN` (default `4`): columns left free for Claude Code's own spacing.
 
 The script also reads `COLUMNS`, which Claude Code sets to the terminal width. Without it, 80 is assumed.

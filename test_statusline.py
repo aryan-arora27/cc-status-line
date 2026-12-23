@@ -33,47 +33,74 @@ def plain(data, columns=80):
 
 
 class Layout(unittest.TestCase):
-    def test_everything_on_one_row_when_it_fits(self):
-        self.assertEqual(plain(session(), 190), [
-            "Opus 5.6 · high effort   ≈$1.84 this session   42m   v2.1.357"
-            "   Context ███░░░░░ 42% used 58% left   5-hour █░░░░░░░ 24% used 76% left ↻ 2h 10m"
-            "   Week ███░░░░░ 41% used 59% left ↻ 3d 4h",
+    top = "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  v2.1.357"
+
+    def test_wide(self):
+        self.assertEqual(plain(session(), 145), [
+            self.top,
+            "Context ━━━━──────  42%  58% left               "
+            "5-hour  ━━────────  24%  76% left   ↻ 2h 10m    "
+            "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
         ])
 
     def test_80_columns(self):
         self.assertEqual(plain(session(), 80), [
-            "Opus 5.6 · high effort   ≈$1.84 this session   42m   v2.1.357",
-            "Context ██░░░░ 42% used 58% left   5-hour █░░░░░ 24% used 76% left ↻ 2h 10m",
-            "Week ██░░░░ 41% used 59% left ↻ 3d 4h",
+            self.top,
+            "Context ━━━━──────  42%   5-hour  ━━────────  24%   Week    ━━━━──────  41%",
+            "58% left                  76% left   ↻ 2h 10m       59% left   ↻ 3d 4h",
         ])
 
-    def test_rows_fit_and_nothing_is_dropped_at_every_width(self):
-        five = {"used_percentage": 100, "resets_at": NOW + 5 * 3600 - 1}
-        week = {"used_percentage": 100, "resets_at": NOW + 7 * 86400 - 1}
-        data = session(context_window={"used_percentage": 100},
-                       rate_limits={"five_hour": five, "seven_day": week})
-        for columns in range(45, 260):
-            rows = plain(data, columns)
-            for row in rows:
-                self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
-            for item in ("Opus 5.6 · high effort", "≈$1.84", "42m", "v2.1.357",
-                         "Context", "5-hour", "↻ 4h 59m", "Week", "↻ 6d 23h"):
-                self.assertIn(item, "\n".join(rows), columns)
+    def test_narrow(self):
+        self.assertEqual(plain(session(), 78)[1:], [
+            "Context ━━━━──────  42%  58% left",
+            "5-hour  ━━────────  24%  76% left   ↻ 2h 10m",
+            "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
+        ])
 
-    def test_wider_never_needs_more_rows(self):
-        counts = [len(plain(session(), c)) for c in range(45, 260)]
-        self.assertEqual(counts, sorted(counts, reverse=True))
+    def test_columns_do_not_move_when_numbers_change(self):
+        def starts(columns, used, seconds):
+            window = {"used_percentage": used, "resets_at": NOW + seconds}
+            data = session(context_window={"used_percentage": used},
+                           rate_limits={"five_hour": window, "seven_day": window})
+            rows = plain(data, columns)[1:]
+            return len(rows), [rows[0].find(x) for x in ("Context", "5-hour", "Week")]
+
+        for columns in (60, 80, 145):
+            seen = {str(starts(columns, used, seconds))
+                    for used in (None, 0, 5, 42, 100) for seconds in (-1, 59, 86_399, 604_799)}
+            self.assertEqual(len(seen), 1, (columns, seen))
+
+    def test_rows_fit_and_nothing_is_dropped_at_every_width(self):
+        for used in (0, 100):
+            window = {"used_percentage": used, "resets_at": NOW + 86_399}
+            data = session(context_window={"used_percentage": used},
+                           rate_limits={"five_hour": window, "seven_day": window})
+            for columns in range(49, 260):
+                rows = plain(data, columns)
+                for row in rows:
+                    self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
+                shown = "\n".join(rows)
+                for item in ("Opus 5.6 · high effort", "≈$1.84", "42m", "v2.1.357",
+                             "Context", "5-hour", "Week"):
+                    self.assertIn(item, shown, columns)
+                self.assertEqual(shown.count(f"{100 - used}% left"), 3)
+                self.assertEqual(shown.count("↻ 23h 59m"), 2)
+
+    def test_every_bar_is_the_same_size(self):
+        for columns in (50, 80, 200):
+            bars = re.findall("[━─]+", "\n".join(plain(session(), columns)))
+            self.assertEqual([len(b) for b in bars], [s.BAR] * 3)
 
 
 def meters(data):
-    """Each meter's text, by label, wherever the layout put it."""
-    found = re.findall(r"(Context|5-hour|Week) ([█░]+ .*?)(?=   |$)", plain(data, 300)[0])
-    return dict(found)
+    """Each meter's text, by label, from the one-per-row layout."""
+    rows = plain(data, 60)[-3:]
+    return {row.split()[0]: row[s.LABEL + 1:] for row in rows}
 
 
 class Values(unittest.TestCase):
     def assertUnknown(self, shown):
-        self.assertRegex(shown, "^░+ –$")
+        self.assertRegex(shown, "^─+ +–  no data yet$")
 
     def test_first_run_shows_unknown_not_zero(self):
         shown = meters(session(context_window={"used_percentage": None}, rate_limits=None))
@@ -84,7 +111,7 @@ class Values(unittest.TestCase):
     def test_one_missing_limit_leaves_the_other(self):
         shown = meters(session(rate_limits={"seven_day": {"used_percentage": 41}}))
         self.assertUnknown(shown["5-hour"])
-        self.assertIn("41% used", shown["Week"])
+        self.assertIn("41%", shown["Week"])
 
     def test_window_already_reset_is_unknown(self):
         old = {"used_percentage": 88, "resets_at": NOW - 1}
@@ -94,11 +121,11 @@ class Values(unittest.TestCase):
         for bad in ("50", True, -1, [], {}, float("nan"), float("inf"), 10**400):
             shown = meters(session(context_window={"used_percentage": bad}))
             self.assertUnknown(shown["Context"])
-            self.assertIn("24% used", shown["5-hour"])
+            self.assertIn("24%", shown["5-hour"])
 
     def test_wrong_shapes_do_not_crash(self):
         for data in (None, [], "x", 3, {}, {"model": 1, "cost": [], "rate_limits": "no"}):
-            self.assertTrue(plain(data)[0].startswith("Claude   Context"))
+            self.assertTrue(plain(data)[0].startswith("Claude"))
 
     def test_control_characters_are_removed(self):
         row = plain(session(model={"display_name": "Op\nus\033"}))[0]
@@ -106,15 +133,15 @@ class Values(unittest.TestCase):
 
     def test_over_100_is_capped(self):
         row = meters(session(context_window={"used_percentage": 130}))["Context"]
-        self.assertIn("100% used 0% left", row)
+        self.assertIn("100%  0% left", row)
 
     def test_colour_thresholds(self):
         for used, colour in ((69, s.GREEN), (70, s.YELLOW), (89, s.YELLOW), (90, s.RED)):
-            self.assertEqual(s.bar(used, 10)[0][1], colour, used)
+            self.assertEqual(s.bar(used)[0][1], colour, used)
 
     def test_bar_ends(self):
         for used, filled in ((None, 0), (0, 0), (1, 1), (50, 5), (99, 9), (100, 10)):
-            self.assertEqual(len(s.bar(used, 10)[0][0]), filled, used)
+            self.assertEqual(sum(p.count("━") for p, _ in s.bar(used)), filled, used)
 
     def test_duration(self):
         for seconds, shown in ((0, "<1m"), (60, "1m"), (3600, "1h 0m"), (90_000, "1d 1h")):
@@ -132,7 +159,7 @@ class Script(unittest.TestCase):
         for columns in ("80", "", "abc", "0"):
             done = self.run_script(json.dumps(session()).encode(), columns=columns)
             self.assertEqual((done.returncode, done.stderr), (0, b""))
-            self.assertIn("42% used", done.stdout.decode())
+            self.assertIn("42%", done.stdout.decode())
 
     def test_demo(self):
         done = self.run_script(b"", "--demo")
@@ -156,7 +183,7 @@ class Docs(unittest.TestCase):
 
     def test_settings_are_documented(self):
         setup = (ROOT / "docs/setup.md").read_text()
-        for name in ("WARN_AT", "CRIT_AT", "MIN_BAR", "MAX_BAR", "MARGIN"):
+        for name in ("WARN_AT", "CRIT_AT", "BAR", "MARGIN"):
             value = getattr(s, name)
             self.assertIn(f"`{name}` (default `{value}`)", setup)
 
