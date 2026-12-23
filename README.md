@@ -1,6 +1,6 @@
 # Claude Code status line
 
-Shows the model, effort, session cost, and how much context, 5-hour limit and weekly limit you have used, below the
+Shows the model, effort, directory, git branch, session cost, and how much context, 5-hour limit and weekly limit you have used, below the
 Claude Code prompt. One Python file, no dependencies, no network calls.
 
 Try it without installing:

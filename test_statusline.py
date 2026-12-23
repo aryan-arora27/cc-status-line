@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,8 +29,8 @@ def session(**changes):
     return data
 
 
-def plain(data, columns=80):
-    return [re.sub(r"\033\[\d+m", "", r) for r in s.render(data, columns, NOW)]
+def plain(data, columns=80, **place):
+    return [re.sub(r"\033\[\d+m", "", r) for r in s.render(data, columns, NOW, **place)]
 
 
 class Layout(unittest.TestCase):
@@ -156,6 +157,53 @@ class Values(unittest.TestCase):
             self.assertEqual(s.duration(seconds), shown)
 
 
+class Place(unittest.TestCase):
+    def git(self, folder, *args):
+        subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def test_directory_and_branch_are_shown(self):
+        data = session(workspace={"current_dir": "/home/me/app"})
+        self.assertEqual(plain(data, 134, branch=("main", "branch"), home="/home/me")[0],
+                         "Opus 5.6 · high effort  │  ~/app  │  main branch  │  ≈$1.84 cost"
+                         "  │  42m session  │  v2.1.357")
+
+    def test_no_branch_outside_git(self):
+        self.assertNotIn("branch", "".join(plain(session(cwd="/srv"))))
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(s.git_branch(folder))
+        for bad in (None, "", 3, "/no/such/folder"):
+            self.assertIsNone(s.git_branch(bad))
+
+    def test_branch_states(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.git(folder, "init", "-b", "new")
+            self.assertEqual(s.git_branch(folder), ("new", "branch"))  # before any commit
+            self.git(folder, "commit", "--allow-empty", "-m", "x")
+            self.git(folder, "checkout", "-b", "feat/größe")
+            self.assertEqual(s.git_branch(folder), ("feat/größe", "branch"))
+            self.git(folder, "checkout", "--detach")
+            name, kind = s.git_branch(folder)
+            self.assertRegex(name, "^[0-9a-f]{7,}$")
+            self.assertEqual(kind, "commit")
+
+    def test_home_is_only_shortened_as_a_whole_folder(self):
+        for path, shown in (("/home/me", "~"), ("/home/me/a", "~/a"), ("/home/meg/a", "/home/meg/a")):
+            self.assertEqual(s.short_path(path, "/home/me"), shown)
+
+    def test_long_names_fit_and_keep_the_useful_end(self):
+        path = s.short_path("/srv/" + "deep/" * 20 + "app", None)
+        self.assertTrue(path.startswith("…/deep/") and path.endswith("/app"), path)
+        self.assertTrue(s.short_branch("feat/" + "x" * 80).startswith("feat/xx"))
+        for name in ("x" * 90, "/" + "x" * 90, "項目/" * 30, "項" * 60):
+            self.assertLessEqual(s.text_width(s.short_path(name, None)), s.MAX_NAME)
+            self.assertLessEqual(s.text_width(s.short_branch(name)), s.MAX_NAME)
+            data = session(cwd=name)
+            for columns in range(49, 200):
+                for row in plain(data, columns, branch=(name, "branch")):
+                    self.assertLessEqual(s.text_width(row), columns - s.MARGIN)
+
+
 class Script(unittest.TestCase):
     def run_script(self, stdin, *args, columns="80"):
         # LC_ALL=C: output must be UTF-8 whatever the locale.
@@ -172,7 +220,7 @@ class Script(unittest.TestCase):
     def test_demo(self):
         done = self.run_script(b"", "--demo")
         self.assertEqual((done.returncode, done.stderr), (0, b""))
-        self.assertEqual(len(done.stdout.decode().splitlines()), 3)
+        self.assertEqual(len(done.stdout.decode().splitlines()), 4)
 
     def test_unreadable_input_says_so(self):
         for stdin in (b"", b"{oops", b"\xff\xfe\xfa"):
@@ -191,7 +239,7 @@ class Docs(unittest.TestCase):
 
     def test_settings_are_documented(self):
         setup = (ROOT / "docs/setup.md").read_text()
-        for name in ("WARN_AT", "CRIT_AT", "BAR", "MARGIN"):
+        for name in ("WARN_AT", "CRIT_AT", "BAR", "MAX_NAME", "MARGIN"):
             value = getattr(s, name)
             self.assertIn(f"`{name}` (default `{value}`)", setup)
 

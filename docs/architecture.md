@@ -3,6 +3,7 @@
 ```mermaid
 flowchart LR
     A[Claude Code] -->|session JSON on stdin| B[statusline.py]
+    B <-->|current branch| D[git]
     B -->|2 or more coloured rows| C[Below the prompt]
 ```
 
@@ -16,6 +17,9 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
   model's full context window.
 - **5-hour** and **Week** are `rate_limits.five_hour` and `rate_limits.seven_day`. Claude Code sends them only for
   Claude subscriptions, after the first reply.
+- **Directory** is `workspace.current_dir`, so it follows Claude if it moves to another folder.
+- **Branch** comes from running `git` in that directory, because Claude Code sends no current branch. With no branch
+  checked out it shows the short commit id, labelled "commit", instead. Outside a git repository it is left out.
 - **Cost** is an estimate at list price, not a bill, so it has a `≈`. It resets on `/clear`.
 - **Time** is how long the session has been open, including earlier parts of a resumed session.
 
@@ -25,7 +29,7 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
   keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
   widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
   meter reads as one block. The number beside a bar is the percent used.
-- **Use the width before adding rows.** From 134 columns, everything is on two rows. From 79, there are three, with
+- **Use the width before adding rows.** From 134 columns, the meters share one row. From 79, they take two, with
   "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
   row were tried and rejected, because their lengths couldn't be compared.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
@@ -36,10 +40,11 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 ## When something fails
 
 - A missing or malformed field blanks only its own item.
+- If `git` is missing, fails or takes over a second, only the branch is left out.
 - Unreadable input prints a short message in place of the rows, with the reason on stderr.
 
 ## Known limits
 
 - Numbers are as of the last reply, so usage from another session appears only after this one's next reply.
 - Below 49 columns, rows can be wider than the terminal.
-- Width counts each character as one column, which would be wrong for a model name with wide characters.
+- A branch switched while you are idle shows at the next refresh, up to 30 seconds later.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code status line: model, effort, cost, context and usage limits.
+"""Claude Code status line: session facts, context and usage limits.
 
 Claude Code sends session data as JSON on stdin and shows whatever is printed.
 See docs/architecture.md for the design.
@@ -7,12 +7,15 @@ See docs/architecture.md for the design.
 import json
 import math
 import os
+import subprocess
 import sys
 import time
+import unicodedata
 
 WARN_AT = 70  # percent used: bar turns yellow
 CRIT_AT = 90  # percent used: bar turns red
 BAR = 10  # cells in every bar
+MAX_NAME = 36  # longest directory or branch shown, in columns
 MARGIN = 4  # columns Claude Code needs for its own spacing
 GAP = " │ "  # between grid columns
 DIVIDER = "  │  "  # between items that share a row
@@ -65,8 +68,14 @@ def percent(value):
 
 # --- formatting: a row is a list of (text, style) so width ignores colours ---
 
+def text_width(string):
+    """Terminal columns used: wide characters take two, combining marks none."""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in string)
+
+
 def width(row):
-    return sum(len(part) for part, _ in row)
+    return sum(text_width(part) for part, _ in row)
 
 
 def paint(row):
@@ -81,6 +90,50 @@ def duration(seconds):
     if days:
         return f"{days}d {hours}h"
     return f"{hours}h {mins}m" if hours else f"{mins}m"
+
+
+def short_branch(name):
+    """Keep the start of a long branch name."""
+    if text_width(name) <= MAX_NAME:
+        return name
+    while text_width(name) > MAX_NAME - 1:
+        name = name[:-1]
+    return name + "…"
+
+
+def short_path(path, home):
+    """Write the home folder as ~ and keep the end of a long path."""
+    if home and (path == home or path.startswith(home.rstrip("/") + "/")):
+        path = "~" + path[len(home.rstrip("/")):]
+    if text_width(path) <= MAX_NAME:
+        return path
+    while text_width(path) > MAX_NAME - 1:
+        path = path[1:]
+    slash = path.find("/")
+    return "…" + (path[slash:] if 0 <= slash < len(path) - 1 else path)
+
+
+def directory(data):
+    return get(data, "workspace", "current_dir") or get(data, "cwd")
+
+
+def git_branch(folder):
+    """(name, "branch"), (short id, "commit") if no branch is checked out, or None."""
+    if not isinstance(folder, str) or not folder:
+        return None
+    for kind, *command in (("branch", "branch", "--show-current"),
+                           ("commit", "rev-parse", "--short", "HEAD")):
+        try:
+            done = subprocess.run(["git", "-C", folder, *command], capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=1)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"statusline: git failed: {error}", file=sys.stderr)
+            return None
+        if done.returncode:
+            return None
+        if name := text(done.stdout.decode(errors="replace")):
+            return name, kind
+    return None
 
 
 def colour_for(used):
@@ -106,7 +159,7 @@ def limit(data, name, now):
     return used, resets_at - now
 
 
-def details(data):
+def details(data, branch, home):
     """Session facts, one row fragment each."""
     effort = text(get(data, "effort", "level"))
     cost = number(get(data, "cost", "total_cost_usd"))
@@ -117,6 +170,11 @@ def details(data):
     if effort:
         model.append((f" · {effort} effort", ""))
     items = [model]
+    if folder := text(directory(data)):
+        items.append([(short_path(folder, home), "")])
+    if branch:
+        name, kind = branch
+        items.append([(short_branch(name), ""), (f" {kind}", DIM)])
     if cost is not None:
         items.append([(f"≈${cost:.2f}", BOLD), (" cost", DIM)])
     if elapsed is not None:
@@ -168,7 +226,7 @@ def flow(items, room):
     return rows
 
 
-def render(data, columns, now):
+def render(data, columns, now, branch=None, home=None):
     room = columns - MARGIN
     meters = [
         ("Context", percent(get(data, "context_window", "used_percentage")), None),
@@ -187,7 +245,7 @@ def render(data, columns, now):
                 columns_of([remaining(used, seconds) for _, used, seconds in meters], CARD)]
     else:  # one meter per row
         body = full(aligned=True)
-    return [paint(row) for row in flow(details(data), room) + body]
+    return [paint(row) for row in flow(details(data, branch, home), room) + body]
 
 
 def demo(now):
@@ -195,6 +253,7 @@ def demo(now):
         "model": {"display_name": "Opus 5.6"},
         "effort": {"level": "high"},
         "version": "2.1.357",
+        "workspace": {"current_dir": "/home/you/projects/my-app"},
         "cost": {"total_cost_usd": 1.84, "total_duration_ms": 2_520_000},
         "context_window": {"used_percentage": 42},
         "rate_limits": {
@@ -216,7 +275,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     now = time.time()
     if sys.argv[1:] == ["--demo"]:
-        print("\n".join(render(demo(now), terminal_columns(), now)))
+        print("\n".join(render(demo(now), terminal_columns(), now, ("main", "branch"), "/home/you")))
         return
     try:
         data = json.loads(sys.stdin.buffer.read())
@@ -224,7 +283,8 @@ def main():
         print(f"statusline: unreadable input: {error}", file=sys.stderr)
         print("status line: could not read Claude Code's data")
         return
-    print("\n".join(render(data, terminal_columns(), now)))
+    print("\n".join(render(data, terminal_columns(), now, git_branch(directory(data)),
+                           os.path.expanduser("~"))))
 
 
 if __name__ == "__main__":
