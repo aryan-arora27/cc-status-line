@@ -38,16 +38,16 @@ class Layout(unittest.TestCase):
     def test_wide(self):
         self.assertEqual(plain(session(), 145), [
             self.top,
-            "Context ━━━━──────  42%  58% left               "
-            "5-hour  ━━────────  24%  76% left   ↻ 2h 10m    "
+            "Context ━━━━──────  42%  58% left             │ "
+            "5-hour  ━━────────  24%  76% left   ↻ 2h 10m  │ "
             "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
         ])
 
     def test_80_columns(self):
         self.assertEqual(plain(session(), 80), [
             self.top,
-            "Context ━━━━──────  42%   5-hour  ━━────────  24%   Week    ━━━━──────  41%",
-            "58% left                  76% left   ↻ 2h 10m       59% left   ↻ 3d 4h",
+            "Context ━━━━──────  42% │ 5-hour  ━━────────  24% │ Week    ━━━━──────  41%",
+            "58% left                │ 76% left   ↻ 2h 10m     │ 59% left   ↻ 3d 4h",
         ])
 
     def test_narrow(self):

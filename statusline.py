@@ -14,7 +14,7 @@ WARN_AT = 70  # percent used: bar turns yellow
 CRIT_AT = 90  # percent used: bar turns red
 BAR = 10  # cells in every bar
 MARGIN = 4  # columns Claude Code needs for its own spacing
-GAP = "   "  # between meters
+GAP = " │ "  # between meters
 DIVIDER = "  │  "  # between session facts
 UNKNOWN = "–"
 
@@ -149,7 +149,7 @@ def columns_of(cells, size):
     """Join cells into one row, padding all but the last to the same size."""
     row = []
     for cell in cells[:-1]:
-        row += pad(cell, size) + [(GAP, "")]
+        row += pad(cell, size) + [(GAP, DIM)]
     return row + cells[-1]
 
 
