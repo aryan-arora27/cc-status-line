@@ -11,7 +11,7 @@
 ## Install
 
 ```bash
-git clone <repository-url> cc-status-line
+git clone https://github.com/aryan-arora27/cc-status-line.git
 cd cc-status-line
 python3 install.py
 ```

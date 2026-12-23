@@ -13,13 +13,12 @@ through WSL.
 You need Claude Code and Python 3.8 or later. `git` is needed for the branch and changes.
 
 ```bash
-git clone <repository-url> cc-status-line
+git clone https://github.com/aryan-arora27/cc-status-line.git
 cd cc-status-line
 python3 install.py
 ```
 
-Replace `<repository-url>` with the address of this repository. The installer shows a preview, backs up your Claude
-Code settings and turns the status line on for every session.
+The installer shows a preview, backs up your Claude Code settings and turns the status line on for every session.
 
 **Light terminal background?** Use `python3 install.py --theme light` instead.
 
