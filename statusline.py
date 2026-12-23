@@ -88,10 +88,10 @@ def colour_for(used):
 
 
 def bar(used):
-    """Empty only at 0% and full only at 100%, so the ends can be trusted."""
+    """Nearest cell, but empty only at 0% and full only at 100%."""
     if not used:
         return [("─" * BAR, DIM)]
-    filled = max(1, used * BAR // 100)
+    filled = BAR if used == 100 else min(BAR - 1, max(1, round(used * BAR / 100)))
     return [("━" * filled, colour_for(used)), ("─" * (BAR - filled), DIM)]
 
 

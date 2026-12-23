@@ -148,7 +148,7 @@ class Values(unittest.TestCase):
             self.assertEqual(s.bar(used)[0][1], colour, used)
 
     def test_bar_ends(self):
-        for used, filled in ((None, 0), (0, 0), (1, 1), (50, 5), (99, 9), (100, 10)):
+        for used, filled in ((None, 0), (0, 0), (1, 1), (21, 2), (29, 3), (50, 5), (99, 9), (100, 10)):
             self.assertEqual(sum(p.count("━") for p, _ in s.bar(used)), filled, used)
 
     def test_duration(self):

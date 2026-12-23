@@ -30,7 +30,7 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
   row were tried and rejected, because their lengths couldn't be compared.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
-- **A bar is empty only at 0% and full only at 100%.** In between it rounds down, but shows at least one cell.
+- **A bar is empty only at 0% and full only at 100%.** In between it shows the nearest number of cells.
 - **Python, not Bash with `jq`:** easier to test, and checking field types is simpler.
 
 ## When something fails
