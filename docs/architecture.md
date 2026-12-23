@@ -21,10 +21,11 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 
 ## Decisions
 
-- **Session facts on top, meters below.** The meters are equal columns with identical bars, and fixed widths keep them
-  still as the numbers change. Dividers line up down the meter rows, so each
+- **Session facts on top, meters below.** All bars are identical. In the grid and one-per-row layouts, fixed widths
+  keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
+  widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
   meter reads as one block. The number beside a bar is the percent used.
-- **Use the width before adding rows.** From 145 columns, everything is on two rows. From 79, there are three, with
+- **Use the width before adding rows.** From 134 columns, everything is on two rows. From 79, there are three, with
   "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
   row were tried and rejected, because their lengths couldn't be compared.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.

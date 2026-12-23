@@ -14,15 +14,16 @@ WARN_AT = 70  # percent used: bar turns yellow
 CRIT_AT = 90  # percent used: bar turns red
 BAR = 10  # cells in every bar
 MARGIN = 4  # columns Claude Code needs for its own spacing
-GAP = " │ "  # between meters
-DIVIDER = "  │  "  # between session facts
+GAP = " │ "  # between grid columns
+DIVIDER = "  │  "  # between items that share a row
 UNKNOWN = "–"
 
-# Fixed widths, so columns stay put while the numbers change.
+# Fixed widths for the grid, so its columns stay put while the numbers change.
 LABEL = 7  # "Context"
 CARD = LABEL + 1 + BAR + 5  # label, bar, "100%"
 LEFT = 9  # "100% left"
-INLINE = CARD + 2 + LEFT + 2 + 9  # card, left, "↻ 23h 59m"
+# The widest the one-row layout gets: "Context", "5-hour" and "Week" at 100%, "↻ 23h 59m" twice.
+ONE_ROW = (7 + 6 + 4) + 3 * (1 + BAR + 5 + 2 + LEFT) + 2 * (2 + 9) + 2 * len(DIVIDER)
 
 RESET, DIM, BOLD = "\033[0m", "\033[2m", "\033[1m"
 GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
@@ -129,19 +130,22 @@ def pad(row, cells):
     return row + [(" " * (cells - width(row)), "")]
 
 
-def card(label, used):
-    """Label, bar and percent used; always CARD wide."""
+def card(label, used, aligned=True):
+    """Label, bar and percent used; always CARD wide if aligned."""
     shown = UNKNOWN if used is None else f"{used}%"
     style = DIM if used is None else BOLD + colour_for(used)
-    return [(f"{label:<{LABEL}} ", ""), *bar(used), (f"{shown:>5}", style)]
+    if aligned:
+        label, shown = f"{label:<{LABEL}}", f"{shown:>4}"
+    return [(f"{label} ", ""), *bar(used), (f" {shown}", style)]
 
 
-def remaining(used, left_seconds):
+def remaining(used, left_seconds, aligned=False):
     if used is None:
         return [("no data yet", DIM)]
     row = [(f"{100 - used}% left", DIM)]
     if left_seconds is not None:
-        row = pad(row, LEFT) + [(f"  ↻ {duration(left_seconds)}", DIM)]
+        row = pad(row, LEFT) if aligned else row
+        row = row + [(f"  ↻ {duration(left_seconds)}", DIM)]
     return row
 
 
@@ -164,10 +168,6 @@ def flow(items, room):
     return rows
 
 
-def across(size, count):
-    return size * count + len(GAP) * (count - 1)
-
-
 def render(data, columns, now):
     room = columns - MARGIN
     meters = [
@@ -175,16 +175,18 @@ def render(data, columns, now):
         ("5-hour", *limit(data, "five_hour", now)),
         ("Week", *limit(data, "seven_day", now)),
     ]
-    cards = [card(label, used) for label, used, _ in meters]
-    lefts = [remaining(used, seconds) for _, used, seconds in meters]
-    inline = [c + [("  ", "")] + left for c, left in zip(cards, lefts)]
 
-    if room >= across(INLINE, 3):  # side by side, all on one row
-        body = [columns_of(inline, INLINE)]
-    elif room >= across(CARD, 3):  # side by side, "left" under each bar
-        body = [columns_of(cards, CARD), columns_of(lefts, CARD)]
+    def full(aligned):
+        return [card(label, used, aligned) + [("  ", "")] + remaining(used, seconds, aligned)
+                for label, used, seconds in meters]
+
+    if room >= ONE_ROW:  # all on one row, evenly spaced
+        body = flow(full(aligned=False), room)
+    elif room >= CARD * 3 + len(GAP) * 2:  # a grid, with "left" under each bar
+        body = [columns_of([card(label, used) for label, used, _ in meters], CARD),
+                columns_of([remaining(used, seconds) for _, used, seconds in meters], CARD)]
     else:  # one meter per row
-        body = inline
+        body = full(aligned=True)
     return [paint(row) for row in flow(details(data), room) + body]
 
 

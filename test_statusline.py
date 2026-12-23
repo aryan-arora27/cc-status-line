@@ -36,18 +36,26 @@ class Layout(unittest.TestCase):
     top = "Opus 5.6 · high effort  │  ≈$1.84 cost  │  42m session  │  v2.1.357"
 
     def test_wide(self):
-        self.assertEqual(plain(session(), 145), [
+        self.assertEqual(plain(session(), 134), [
             self.top,
-            "Context ━━━━──────  42%  58% left             │ "
-            "5-hour  ━━────────  24%  76% left   ↻ 2h 10m  │ "
-            "Week    ━━━━──────  41%  59% left   ↻ 3d 4h",
+            "Context ━━━━────── 42%  58% left  │  "
+            "5-hour ━━──────── 24%  76% left  ↻ 2h 10m  │  "
+            "Week ━━━━────── 41%  59% left  ↻ 3d 4h",
         ])
+
+    def test_one_row_has_even_spacing(self):
+        window = {"used_percentage": 8, "resets_at": NOW + 9480}
+        data = session(context_window={"used_percentage": 20},
+                       rate_limits={"five_hour": window, "seven_day": window})
+        row = plain(data, 150)[1]
+        self.assertNotIn("   ", row)
+        self.assertEqual(row.count("  │  "), 2)
 
     def test_80_columns(self):
         self.assertEqual(plain(session(), 80), [
             self.top,
             "Context ━━━━──────  42% │ 5-hour  ━━────────  24% │ Week    ━━━━──────  41%",
-            "58% left                │ 76% left   ↻ 2h 10m     │ 59% left   ↻ 3d 4h",
+            "58% left                │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h",
         ])
 
     def test_narrow(self):
@@ -65,7 +73,7 @@ class Layout(unittest.TestCase):
             rows = plain(data, columns)[1:]
             return len(rows), [rows[0].find(x) for x in ("Context", "5-hour", "Week")]
 
-        for columns in (60, 80, 145):
+        for columns in (60, 80):
             seen = {str(starts(columns, used, seconds))
                     for used in (None, 0, 5, 42, 100) for seconds in (-1, 59, 86_399, 604_799)}
             self.assertEqual(len(seen), 1, (columns, seen))
