@@ -31,17 +31,36 @@ LEFT = 9  # "100% left"
 ONE_ROW = (7 + 6 + 4) + 3 * (1 + BAR + 5 + 2 + LEFT) + 2 * (2 + 9) + 2 * len(DIVIDER)
 
 RESET, DIM, BOLD = "\033[0m", "\033[2m", "\033[1m"
-GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
-CYAN, ORANGE = "\033[36m", "\033[38;5;208m"
-TEXT = "\033[38;5;104m"  # lavender: everything without a colour of its own
-FAINT = DIM + TEXT
-EFFORT_COLOURS = {
-    "low": "\033[38;5;71m",  # green
-    "medium": "\033[38;5;33m",  # blue
-    "high": "\033[38;5;135m",  # purple
-    "xhigh": "\033[38;5;170m",  # orchid
-    "max": BOLD + "\033[38;5;199m",  # hot pink
+
+
+def shade(code):
+    return f"\033[38;5;{code}m"
+
+
+# How much is used or spent, and warnings.
+GREEN, YELLOW, ORANGE, RED = shade(143), shade(214), shade(208), shade(203)  # olive to soft red
+# One warm colour per field; its label is the faint form of the same colour.
+COLOURS = {
+    "model": shade(173),  # terracotta
+    "directory": shade(222),  # soft gold
+    "branch": shade(175),  # dusty pink
+    "session": shade(181),  # rose beige
+    "cache": shade(216),  # peach
+    "name": shade(182),  # pale mauve
+    "Context": shade(174),  # dusty rose
+    "5-hour": shade(180),  # tan
+    "Week": shade(176),  # orchid
+    "advice": shade(223),  # cream
 }
+EFFORT_COLOURS = {
+    "low": shade(187),  # sand
+    "medium": shade(179),  # gold
+    "high": shade(209),  # coral
+    "xhigh": shade(168),  # deep rose
+    "max": BOLD + shade(198),  # hot pink
+}
+OTHER_EFFORT = shade(137)  # a level this script doesn't know yet
+LINES = DIM + shade(138)  # dividers and empty bar cells
 
 
 # --- reading fields: anything missing or malformed becomes None ---
@@ -159,9 +178,9 @@ def cost_colour(cost):
 def bar(used):
     """Nearest cell, but empty only at 0% and full only at 100%."""
     if not used:
-        return [("─" * BAR, FAINT)]
+        return [("─" * BAR, LINES)]
     filled = BAR if used == 100 else min(BAR - 1, max(1, round(used * BAR / 100)))
-    return [("━" * filled, colour_for(used)), ("─" * (BAR - filled), FAINT)]
+    return [("━" * filled, colour_for(used)), ("─" * (BAR - filled), LINES)]
 
 
 def limit(data, name, now):
@@ -190,12 +209,13 @@ def cache_state(data, now):
     warm = cache_is_warm(data, now)
     if warm is None:
         return None
+    colour = COLOURS["cache"]
     if not warm:
-        return [("cache ", FAINT), ("cold", YELLOW)]
+        return [("cache ", DIM + colour), ("cold", YELLOW)]
     expires_at = number(get(data, "prompt_cache", "expires_at"))
-    row = [("cache ", FAINT), ("warm", TEXT)]
+    row = [("cache ", DIM + colour), ("warm", colour)]
     if expires_at is not None:
-        row.append((f" {duration(expires_at - now)}", TEXT))
+        row.append((f" {duration(expires_at - now)}", colour))
     return row
 
 
@@ -205,13 +225,14 @@ def advice(data, now):
     tokens = number(get(data, "prompt_cache", "recache_tokens_if_cold")) or 0
     if used is None:
         return []
+    colour = COLOURS["advice"]
     if used >= CRIT_AT:
-        return [[("→ Run /compact now", BOLD + RED)], [("context is nearly full", TEXT)]]
+        return [[("→ Run /compact now", BOLD + RED)], [("context is nearly full", colour)]]
     if cache_is_warm(data, now) is False and tokens >= COLD_TOKENS:
         return [[("→ New task? Start fresh with /clear", BOLD + YELLOW)],
-                [(f"cache is cold, {tokens / 1000:.0f}k tokens to redo", TEXT)]]
+                [(f"cache is cold, {tokens / 1000:.0f}k tokens to redo", colour)]]
     if used >= WARN_AT:
-        return [[("→ Run /compact soon", BOLD + YELLOW)], [("or /clear for a new task", TEXT)]]
+        return [[("→ Run /compact soon", BOLD + YELLOW)], [("or /clear for a new task", colour)]]
     return []
 
 
@@ -222,23 +243,23 @@ def details(data, now, branch, home):
     elapsed = number(get(data, "cost", "total_duration_ms"))
     name = text(get(data, "session_name"))
 
-    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + CYAN)]
+    model = [(text(get(data, "model", "display_name")) or "Claude", BOLD + COLOURS["model"])]
     if effort:
-        model += [(" · ", FAINT), (f"{effort} effort", EFFORT_COLOURS.get(effort, TEXT))]
+        model += [(" · ", LINES), (f"{effort} effort", EFFORT_COLOURS.get(effort, OTHER_EFFORT))]
     items = [model]
     if folder := text(directory(data)):
-        items.append([(short_path(folder, home), TEXT)])
+        items.append([(short_path(folder, home), COLOURS["directory"])])
     if branch:
         ref, kind = branch
-        items.append([(shorten(ref), TEXT), (f" {kind}", FAINT)])
+        items.append([(shorten(ref), COLOURS["branch"]), (f" {kind}", DIM + COLOURS["branch"])])
     if cost is not None:
-        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost)), (" cost", FAINT)])
+        items.append([(f"≈${cost:.2f}", BOLD + cost_colour(cost)), (" cost", DIM + cost_colour(cost))])
     if elapsed is not None:
-        items.append([(duration(elapsed / 1000), TEXT), (" session", FAINT)])
+        items.append([(duration(elapsed / 1000), COLOURS["session"]), (" session", DIM + COLOURS["session"])])
     if cache := cache_state(data, now):
         items.append(cache)
     if name:
-        items.append([(f"“{shorten(name)}”", TEXT)])
+        items.append([(f"“{shorten(name)}”", COLOURS["name"])])
     return items
 
 
@@ -249,19 +270,21 @@ def pad(row, cells):
 def card(label, used, aligned=True):
     """Label, bar and percent used; always CARD wide if aligned."""
     shown = UNKNOWN if used is None else f"{used}%"
-    style = FAINT if used is None else BOLD + colour_for(used)
+    style = LINES if used is None else BOLD + colour_for(used)
+    colour = COLOURS[label]
     if aligned:
         label, shown = f"{label:<{LABEL}}", f"{shown:>4}"
-    return [(f"{label} ", TEXT), *bar(used), (f" {shown}", style)]
+    return [(f"{label} ", colour), *bar(used), (f" {shown}", style)]
 
 
-def remaining(used, left_seconds, aligned=False):
+def remaining(label, used, left_seconds, aligned=False):
+    colour = COLOURS[label]
     if used is None:
-        return [("no data yet", FAINT)]
-    row = [(f"{100 - used}% left", TEXT)]
+        return [("no data yet", DIM + colour)]
+    row = [(f"{100 - used}% left", colour)]
     if left_seconds is not None:
         row = pad(row, LEFT) if aligned else row
-        row = row + [(f"  ↻ {duration(left_seconds)}", TEXT)]
+        row = row + [(f"  ↻ {duration(left_seconds)}", DIM + colour)]
     return row
 
 
@@ -269,7 +292,7 @@ def columns_of(cells, size):
     """Join cells into one row, padding all but the last to the same size."""
     row = []
     for cell in cells[:-1]:
-        row += pad(cell, size) + [(GAP, FAINT)]
+        row += pad(cell, size) + [(GAP, LINES)]
     return row + cells[-1]
 
 
@@ -278,7 +301,7 @@ def flow(items, room):
     rows = []
     for item in items:
         if rows and width(rows[-1]) + len(DIVIDER) + width(item) <= room:
-            rows[-1] += [(DIVIDER, FAINT)] + item
+            rows[-1] += [(DIVIDER, LINES)] + item
         else:
             rows.append(list(item))
     return rows
@@ -293,14 +316,14 @@ def render(data, columns, now, branch=None, home=None):
     ]
 
     def full(aligned):
-        return [card(label, used, aligned) + [("  ", "")] + remaining(used, seconds, aligned)
+        return [card(label, used, aligned) + [("  ", "")] + remaining(label, used, seconds, aligned)
                 for label, used, seconds in meters]
 
     if room >= ONE_ROW:  # all on one row, evenly spaced
         body = flow(full(aligned=False), room)
     elif room >= CARD * 3 + len(GAP) * 2:  # a grid, with "left" under each bar
         body = [columns_of([card(label, used) for label, used, _ in meters], CARD),
-                columns_of([remaining(used, seconds) for _, used, seconds in meters], CARD)]
+                columns_of([remaining(*m) for m in meters], CARD)]
     else:  # one meter per row
         body = full(aligned=True)
     return [paint(row) for row in flow(details(data, now, branch, home), room) + body
@@ -325,7 +348,7 @@ def demo(now):
 
 def terminal_columns():
     try:
-        columns = int(os.environ.get("COLUMNS", TEXT))
+        columns = int(os.environ.get("COLUMNS", ""))
     except ValueError:
         return 80
     return columns if columns > 0 else 80

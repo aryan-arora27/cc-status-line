@@ -151,9 +151,14 @@ class Values(unittest.TestCase):
 
     def test_each_effort_has_its_own_colour(self):
         self.assertEqual(len(set(s.EFFORT_COLOURS.values())), 5)
-        for level, colour in (*s.EFFORT_COLOURS.items(), ("brand-new", s.TEXT)):
+        for level, colour in (*s.EFFORT_COLOURS.items(), ("brand-new", s.OTHER_EFFORT)):
             row = s.render(session(effort={"level": level}), 300, NOW)[0]
             self.assertIn(f"{colour}{level} effort", row)
+
+    def test_no_two_fields_share_a_colour(self):
+        used = [*s.COLOURS.values(), *s.EFFORT_COLOURS.values(), s.OTHER_EFFORT,
+                s.GREEN, s.YELLOW, s.ORANGE, s.RED]
+        self.assertEqual(len(set(used)), len(used))
 
     def test_all_text_is_coloured(self):
         for used in (42, 75, 95):

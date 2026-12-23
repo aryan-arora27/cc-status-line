@@ -40,8 +40,9 @@ words `/clear` as a choice. It never runs a command itself.
 
 ## Decisions
 
-- **One meaning per colour.** Green, yellow, orange and red mean how much is used or spent. Effort has its own scale:
-  green, blue, purple, orchid, hot pink. Cyan is the model, and lavender is all other text.
+- **One meaning per colour.** Olive, amber, orange and red mean how much is used or spent. Effort runs from sand
+  through gold, coral and rose to hot pink. Every other field has its own warm colour, chosen for dark backgrounds, and
+  a meter's text shares its label's colour.
 - **Session facts on top, meters below.** All bars are identical. In the grid and one-per-row layouts, fixed widths
   keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
   widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
