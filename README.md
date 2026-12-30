@@ -31,7 +31,8 @@ The installer shows a preview, backs up your Claude Code settings and turns the 
 - **`≈$1.84`**: estimated cost of the session at list price. This is not your bill.
 - **`cache warm 52m`**: how long until the prompt cache expires. Once it is cold, your next message costs more.
 - **Session name**, when there is one.
-- **Context**: how full it is. By default, 100% is where Claude Code compacts automatically.
+- **Context**: how full it is, with the tokens used and left (`135k used, 265k left`). By default, 100% is Claude
+  Code's auto-compact window, which can be smaller than the model's full limit.
 - **5-hour and Week**: your subscription's usage limits, with the time until each resets (`↻`).
 - **A suggestion** to run `/compact` or `/clear`, only when it would help.
 

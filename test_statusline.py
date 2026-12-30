@@ -32,6 +32,13 @@ def session(**changes):
     return data
 
 
+def context(tokens, window, model_limit=1_000_000):
+    """What Claude Code sends when 100% means `window` tokens."""
+    return {"used_percentage": min(100, round(tokens * 100 / window)), "context_window_size": model_limit,
+            "current_usage": {"input_tokens": 2, "cache_creation_input_tokens": tokens // 10,
+                              "cache_read_input_tokens": tokens - tokens // 10 - 2, "output_tokens": 999}}
+
+
 def plain(data, columns=80, **place):
     return [re.sub(r"\033\[[\d;]+m", "", r) for r in s.render(data, columns, NOW, **place)]
 
@@ -49,8 +56,8 @@ class Layout(unittest.TestCase):
         ])
 
     def test_wide(self):
-        self.assertEqual(plain(session(), 134)[1:], [
-            "Context ████▎      42%  58% left  │  "
+        self.assertEqual(plain(session(context_window=context(84_000, 200_000)), 145)[1:], [
+            "Context ████▎      42%  84k used, 116k left  │  "
             "5-hour ██▍        24%  76% left  ↻ 2h 10m  │  "
             "Week ████▏      41%  59% left  ↻ 3d 4h",
         ])
@@ -68,6 +75,8 @@ class Layout(unittest.TestCase):
             "Context ████▎       42% │ 5-hour  ██▍         24% │ Week    ████▏       41%",
             "58% left                │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h",
         ])
+        self.assertEqual(plain(session(context_window=context(135_000, 400_000)), 80)[2],
+                         "135k used, 265k left    │ 76% left  ↻ 2h 10m      │ 59% left  ↻ 3d 4h")
 
     def test_narrow(self):
         self.assertEqual(plain(session(), 78)[1:], [
@@ -107,6 +116,17 @@ class Layout(unittest.TestCase):
                 self.assertEqual(shown.count(f"{100 - used}% left"), 1 + len(limits))
                 self.assertEqual(shown.count("↻ 23h 59m"), len(limits))
 
+    def test_token_amounts_fit_at_every_width(self):
+        for used, window in ((135_000, 400_000), (1, 1_000_000), (499_000, 1_000_000), (999_600, 1_000_000)):
+            data = session(context_window=context(used, window))
+            amounts = s.context_amounts(data)
+            self.assertLessEqual(len(amounts), s.AMOUNTS)
+            for columns in range(49, 260):
+                rows = plain(data, columns)
+                self.assertIn(amounts, "\n".join(rows))
+                for row in rows:
+                    self.assertLessEqual(len(row), columns - s.MARGIN, (columns, row))
+
     def test_every_bar_is_the_same_size(self):
         for bar in (s.solid_bar, s.thin_bar):
             for used in (None, *range(101)):
@@ -121,8 +141,8 @@ class Layout(unittest.TestCase):
 def meters(data):
     """Each meter's text, by label, as shown one per row."""
     found = {}
-    for label, used, seconds in s.meters(data, NOW):
-        row = s.card(label, used, True, s.thin_bar) + [("  ", "")] + s.remaining(label, used, seconds, True)
+    for label, used, seconds, amounts in s.meters(data, NOW):
+        row = s.card(label, used, True, s.thin_bar) + [("  ", "")] + s.remaining(label, used, seconds, amounts, True)
         found[label] = "".join(part for part, _ in row)[s.LABEL + 1:]
     return found
 
@@ -160,6 +180,42 @@ class Values(unittest.TestCase):
     def test_window_already_reset_is_unknown(self):
         old = {"used_percentage": 88, "resets_at": NOW - 1}
         self.assertUnknown(meters(session(rate_limits={"five_hour": old}))["5-hour"])
+
+    def test_context_amounts(self):
+        def shown(*args):
+            return s.context_amounts({"context_window": context(*args)})
+
+        # Real figures from a session whose auto-compact window is 400k in a 1M model.
+        self.assertEqual(shown(135_075, 400_000), "135k used, 265k left")
+        self.assertEqual(shown(200_666, 400_000), "201k used, 199k left")
+        self.assertEqual(shown(15_500, 200_000, 200_000), "16k used, 184k left")
+        self.assertEqual(shown(250_000, 1_000_000), "250k used, 750k left")
+        self.assertEqual(shown(410_000, 400_000), "410k used, 0 left")
+        # Too early to tell 400k from 500k: say what is known.
+        self.assertEqual(shown(8_000, 400_000), "8k used, 98% left")
+        self.assertEqual(shown(500, 400_000), "500 used, 100% left")
+
+    def test_context_left_is_close_for_any_window(self):
+        for model_limit in (200_000, 1_000_000):
+            for window in range(100_000, model_limit + 1, 10_000):
+                for tokens in range(1_000, window, 7_000):
+                    sent = context(tokens, window, model_limit)
+                    if sent["used_percentage"] == 100:
+                        continue
+                    size = s.context_limit(tokens, sent["used_percentage"], model_limit)
+                    if size is None:
+                        self.assertLess(sent["used_percentage"], 10, (window, tokens))
+                    elif sent["used_percentage"] >= 10:
+                        self.assertLess(abs(size - window) / window, 0.1, (window, tokens))
+                    if size is not None and window in (200_000, 400_000, 1_000_000):
+                        self.assertEqual(size, window, tokens)
+
+    def test_no_amounts_without_trustworthy_tokens(self):
+        good = context(84_000, 200_000)
+        for change in ({"current_usage": None}, {"current_usage": {"input_tokens": 0}}, {"current_usage": "x"},
+                       {"current_usage": {"input_tokens": float("nan")}}, {"context_window_size": None},
+                       {"current_usage": {"input_tokens": 2_000_000}}):
+            self.assertIn("42%  58% left", meters(session(context_window={**good, **change}))["Context"], change)
 
     def test_bad_values_blank_only_their_own_item(self):
         for bad in ("50", True, -1, [], {}, float("nan"), float("inf"), 10**400):

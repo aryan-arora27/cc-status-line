@@ -33,6 +33,7 @@ EIGHTHS = ("", "▏", "▎", "▍", "▌", "▋", "▊", "▉")  # partly filled
 LABEL = 7  # "Context"
 CARD = LABEL + 1 + BAR + 5  # label, bar, "100%"
 LEFT = 9  # "100% left"
+AMOUNTS = 20  # "135k used, 265k left"
 RESET_TIME = 11  # "  ↻ 23h 59m"
 
 RESET, BOLD = "\033[0m", "\033[1m"
@@ -179,6 +180,13 @@ def paint(row):
     return "".join(f"{style}{part}{RESET}" if style else part for part, style in row)
 
 
+def token_count(tokens):
+    if tokens < 1000:
+        return f"{tokens:.0f}"
+    thousands = round(tokens / 1000)
+    return f"{thousands}k" if thousands < 1000 else f"{round(tokens / 1e6, 1):g}M"
+
+
 def duration(seconds):
     minutes = int(seconds // 60)
     if minutes < 1:
@@ -287,19 +295,53 @@ def limit(data, name, now):
     return used, resets_at - now
 
 
+def context_limit(tokens, used, model_limit):
+    """How many tokens 100% stands for, or None if that is unclear.
+
+    Claude Code measures against its auto-compact window but doesn't send its size, only a
+    whole percentage. That leaves a range of sizes; the real one is nearly always a round number.
+    """
+    if not used or used >= 100:
+        return None
+    low, high = tokens * 100 / (used + 0.5), min(model_limit, tokens * 100 / (used - 0.5))
+    if low > high:
+        return None
+    likely = {size for size in (model_limit, *range(100_000, int(high) + 1, 100_000)) if low <= size <= high}
+    if len(likely) > 1:
+        return None  # too early to tell
+    return likely.pop() if likely else tokens * 100 / used
+
+
+def context_amounts(data):
+    """"135k used, 265k left", or None if Claude Code didn't say."""
+    used = percent(get(data, "context_window", "used_percentage"))
+    model_limit = number(get(data, "context_window", "context_window_size"))
+    parts = [get(data, "context_window", "current_usage", name)
+             for name in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+    tokens = sum(number(part) or 0 for part in parts)
+    if used is None or not tokens or not model_limit or tokens > model_limit:
+        return None
+    if used == 100:
+        left = "0"
+    else:
+        size = context_limit(tokens, used, model_limit)
+        left = f"{100 - used}%" if size is None else token_count(max(0, size - tokens))
+    return f"{token_count(tokens)} used, {left} left"
+
+
 def meters(data, now):
-    """(label, percent used, seconds until reset) for each meter that applies to this account."""
+    """(label, percent used, seconds until reset, amounts) for each meter that applies to this account."""
     context = percent(get(data, "context_window", "used_percentage"))
     limits = {name: isinstance(get(data, "rate_limits", name), dict)
               for name in ("five_hour", "seven_day", "spend_limit")}
-    found = [("Context", context, None)]
+    found = [("Context", context, None, context_amounts(data))]
     # Only Claude subscriptions have these. Before the first reply nobody's are known, so
     # show them as unknown; after it, leave them out if none came.
     replied = context is not None or isinstance(get(data, "prompt_cache"), dict)
     if limits["five_hour"] or limits["seven_day"] or not (replied or limits["spend_limit"]):
-        found += [("5-hour", *limit(data, "five_hour", now)), ("Week", *limit(data, "seven_day", now))]
+        found += [("5-hour", *limit(data, "five_hour", now), None), ("Week", *limit(data, "seven_day", now), None)]
     if limits["spend_limit"]:  # set by some organisations
-        found.append(("Spend", *limit(data, "spend_limit", now)))
+        found.append(("Spend", *limit(data, "spend_limit", now), None))
     return found
 
 
@@ -386,11 +428,11 @@ def card(label, used, aligned=True, bar=solid_bar):
     return [(f"{label} ", colour), *bar(used), (f" {shown}", style)]
 
 
-def remaining(label, used, left_seconds, aligned=False):
+def remaining(label, used, left_seconds, amounts=None, aligned=False):
     colour = COLOURS[label]
     if used is None:
         return [("no data yet", colour)]
-    row = [(f"{100 - used}% left", colour)]
+    row = [(amounts or f"{100 - used}% left", colour)]
     if left_seconds is not None:
         row = pad(row, LEFT) if aligned else row
         row = row + [(f"  ↻ {duration(left_seconds)}", colour)]
@@ -420,18 +462,18 @@ def render(data, columns, now, git=None, home=None):
     room = columns - MARGIN
     shown = meters(data, now)
     # The widest each layout can get, so it doesn't change with the numbers.
-    one_row = (sum(len(label) + 1 + BAR + 5 + 2 + LEFT + (0 if label == "Context" else RESET_TIME)
-                   for label, _, _ in shown) + len(DIVIDER) * (len(shown) - 1))
+    one_row = (sum(len(label) + 1 + BAR + 5 + 2 + (AMOUNTS if label == "Context" else LEFT + RESET_TIME)
+                   for label, *_ in shown) + len(DIVIDER) * (len(shown) - 1))
     grid = CARD * len(shown) + len(GAP) * (len(shown) - 1)
 
     def full(aligned, bar):
-        return [card(label, used, aligned, bar) + [("  ", "")] + remaining(label, used, seconds, aligned)
-                for label, used, seconds in shown]
+        return [card(label, used, aligned, bar) + [("  ", "")] + remaining(label, used, seconds, amounts, aligned)
+                for label, used, seconds, amounts in shown]
 
     if room >= one_row:  # all on one row, evenly spaced
         body = flow(full(aligned=False, bar=solid_bar), room)
     elif room >= grid:  # a grid, with "left" under each bar
-        body = [columns_of([card(label, used) for label, used, _ in shown], CARD),
+        body = [columns_of([card(label, used) for label, used, *_ in shown], CARD),
                 columns_of([remaining(*meter) for meter in shown], CARD)]
     else:  # one meter per row
         body = full(aligned=True, bar=thin_bar)
@@ -447,7 +489,8 @@ def demo(now):
         "prompt_cache": {"warm": True, "caching_observed": True, "expires_at": now + 3_150},
         "workspace": {"current_dir": "/home/you/projects/my-app"},
         "cost": {"total_cost_usd": 1.84},
-        "context_window": {"used_percentage": 78},
+        "context_window": {"used_percentage": 78, "context_window_size": 1_000_000,
+                           "current_usage": {"input_tokens": 312_000}},
         "rate_limits": {
             "five_hour": {"used_percentage": 74, "resets_at": now + 7_830},
             "seven_day": {"used_percentage": 91, "resets_at": now + 273_630},

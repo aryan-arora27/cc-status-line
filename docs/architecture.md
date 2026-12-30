@@ -17,6 +17,8 @@ Field reference: <https://code.claude.com/docs/en/statusline>.
 
 - **Context** is `context_window.used_percentage`. With auto-compact on, 100% is the auto-compact window, not the
   model's full context window.
+- **Tokens used** adds up the input and cache counts in `context_window.current_usage`, from the last reply.
+  **Tokens left** counts down to the same 100%. Compaction can start a little before it reaches 0.
 - **5-hour** and **Week** are `rate_limits.five_hour` and `rate_limits.seven_day`. Claude Code sends them only for
   Claude subscriptions, after the first reply. If a reply has come without them, the meters are left out.
 - **Spend** is `rate_limits.spend_limit`, which only some organisations' gateways send.
@@ -60,9 +62,14 @@ words `/clear` as a choice. It never runs a command itself.
   keep columns still as the numbers change. With all meters on one row, items are evenly spaced instead, because fixed
   widths left a hole after Context, which has no reset time. Dividers line up down the meter rows, so each
   meter reads as one block. The number beside a bar is the percent used.
-- **Use the width before adding rows.** With three meters, they share one row from 134 columns. From 79, they take
+- **Use the width before adding rows.** With three meters, they share one row from 145 columns. From 79, they take
   two, with "left" and the reset time under each bar. Below that, each meter gets its own row. Bars that stretched to fill the
   row were tried and rejected, because their lengths couldn't be compared.
+- **Tokens left is worked out, because Claude Code doesn't send the auto-compact window's size.** The tokens and the
+  whole-number percentage give a range of possible sizes. If the range holds one likely size (the model's limit or a
+  multiple of 100k), that is used. If it holds several, which happens only below 10%, the percent left is shown
+  instead of a guess. If it holds none, the size is an estimate, within 10% once context is at 10% and closer as
+  it fills. Counting down to the model's full limit was rejected: it could promise 800k when compaction is 200k away.
 - **Unknown is `–` with "no data yet", never 0%.** A false 0% would look like a full budget.
 - **A limit whose reset time has passed is unknown,** because the old figure no longer applies.
 - **A bar is empty only at 0% and full only at 100%.** In between it shows the nearest step.

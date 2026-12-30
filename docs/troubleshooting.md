@@ -20,5 +20,7 @@ rows, the script is fine and the cause is in Claude Code's settings.
 - **Bars change to thin lines.** The window is narrow (under 79 columns for three meters), so the meters are stacked one per
   row.
 - **"could not read Claude Code's data".** The input wasn't valid JSON. `claude --debug` shows the reason.
+- **Context shows `98% left` instead of tokens left.** Early in a session it is too soon to work out the window's size.
+- **Tokens left is lower than the model's limit.** It counts down to the auto-compact window, which `/autocompact` sets.
 - **Context differs from `/context`.** That command also estimates messages sent since the last reply.
 - **It disappears for a moment.** Claude Code hides it during permission prompts and the help menu.
