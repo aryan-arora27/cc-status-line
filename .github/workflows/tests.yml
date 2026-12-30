@@ -8,16 +8,16 @@ on:
 permissions:
   contents: read
 
+# Python versions: the oldest supported, one in between, a recent one.
 jobs:
-  test:
-    name: ${{ matrix.os }}, Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Linux, Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04 # 26.04 has no Python 3.8
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest] # Ubuntu 26.04 has no Python 3.8
-        python: ["3.8", "3.12", "3.14"] # the oldest supported, one in between, a recent one
+        python: ["3.8", "3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,3 +28,31 @@ jobs:
       - run: python -m unittest -v
       - name: Preview
         run: python statusline.py --demo
+
+  # One job for every version: GitHub often runs short of Macs, and cancels jobs that can't get one.
+  macos:
+    name: macOS, every Python
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: |
+            3.8
+            3.12
+            3.14
+      # Each version is tested even if another one fails.
+      - name: Python 3.8
+        run: python3.8 -VV && python3.8 -m unittest -v
+      - name: Python 3.12
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python3.12 -VV && python3.12 -m unittest -v
+      - name: Python 3.14
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python3.14 -VV && python3.14 -m unittest -v
+      - name: Preview
+        run: python3.14 statusline.py --demo
