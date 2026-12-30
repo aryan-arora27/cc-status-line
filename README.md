@@ -1,5 +1,7 @@
 # Claude Code status line
 
+[![Tests](https://github.com/aryan-arora27/cc-status-line/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/aryan-arora27/cc-status-line/actions/workflows/tests.yml)
+
 A clean, colourful status line for [Claude Code](https://code.claude.com/docs/en/overview). It shows your model, git
 branch, cost, context and usage limits below the prompt, and suggests when to compact or start fresh.
 
